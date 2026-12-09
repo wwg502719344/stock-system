@@ -16,6 +16,8 @@ spring:
     hikari:
       maximum-pool-size: 5
       minimum-idle: 1
+      data-source-properties:
+        rewriteBatchedStatements: true
   jpa:
     hibernate:
       ddl-auto: none

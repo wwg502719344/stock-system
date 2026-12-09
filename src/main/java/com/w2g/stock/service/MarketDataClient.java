@@ -64,6 +64,9 @@ public class MarketDataClient {
             List<String> chunk = targets.subList(from, Math.min(from + 50, targets.size()));
             String url = quoteUrl + String.join(",", chunk);
             String body = getText(url, GBK);
+            if (body == null || body.isBlank()) {
+                continue;
+            }
             Matcher matcher = QUOTE_PATTERN.matcher(body);
             while (matcher.find()) {
                 QuoteDto quote = parseQuote(matcher.group(1), matcher.group(2));
