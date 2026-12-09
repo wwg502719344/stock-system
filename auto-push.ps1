@@ -1,9 +1,44 @@
 $ErrorActionPreference = "Continue"
 Set-Location "D:\stock"
 
-$timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+$now = Get-Date
+$timestamp = $now.ToString("yyyy-MM-dd HH:mm:ss")
+$dateStr = $now.ToString("yyyy-MM-dd")
 
 Write-Host "========== Git Auto Push - $timestamp =========="
+
+# ---------- Check: weekend or holiday? ----------
+$dayOfWeek = $now.DayOfWeek
+$isWeekend = ($dayOfWeek -eq "Saturday" -or $dayOfWeek -eq "Sunday")
+
+# Query China holiday API (handles statutory holidays + 调休 make-up workdays)
+$isHoliday = $false
+try {
+    $resp = Invoke-RestMethod -Uri "https://timor.tech/api/holiday/info/$dateStr" -TimeoutSec 5
+    if ($resp.code -eq 0 -and $resp.holiday -and $resp.holiday.holiday -eq $true) {
+        $isHoliday = $true
+        Write-Host "[SKIP] Today is holiday: $($resp.holiday.name)"
+    }
+} catch {
+    Write-Host "[WARN] Holiday API unavailable, fall back to weekend check only"
+}
+
+$skip = $false
+if ($isWeekend -and -not $isHoliday) {
+    Write-Host "[SKIP] Weekend, no execution"
+    $skip = $true
+}
+if ($isHoliday) {
+    Write-Host "[SKIP] Holiday, no execution"
+    $skip = $true
+}
+
+if ($skip) {
+    Write-Host "========== Skipped =========="
+    exit 0
+}
+
+Write-Host "[OK] Today is a workday, proceed"
 
 $hasUncommitted = git status --porcelain 2>&1
 $stashed = $false
