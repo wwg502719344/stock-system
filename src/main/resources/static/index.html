@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>A股行情终端</title>
+    <link rel="stylesheet" href="/style.css?v=20261210">
+</head>
+<body>
+<header class="topbar">
+    <div class="brand">
+        <div class="logo">A</div>
+        <div class="brand-text">
+            <h1>A股行情终端</h1>
+            <p>Java · Spring Boot · MySQL · 腾讯财经</p>
+        </div>
+    </div>
+    <nav class="main-nav" id="mainNav">
+        <button class="active" data-view="market">行情终端</button>
+        <button data-view="risk">回撤控制</button>
+    </nav>
+    <div class="search-box" id="searchBox">
+        <span class="search-icon">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="7"></circle>
+                <path d="M20 20l-3.5-3.5"></path>
+            </svg>
+        </span>
+        <input id="searchInput" type="text" placeholder="输入股票代码或名称，如 600000 / 浦发银行" autocomplete="off" spellcheck="false">
+        <div class="suggest" id="suggestList" hidden></div>
+    </div>
+</header>
+
+<section class="index-bar" id="indexBar" aria-label="市场指数"></section>
+
+<main class="layout">
+    <aside class="panel side-panel">
+        <div class="panel-head">
+            <h2>自选股</h2>
+            <button id="refreshBtn" class="icon-btn" title="刷新行情" aria-label="刷新行情">⟳</button>
+        </div>
+        <div class="watch-list" id="watchList">
+            <div class="side-placeholder">暂无自选股，搜索股票后点击「加自选」</div>
+        </div>
+        <div class="rank-lists" id="rankLists"></div>
+    </aside>
+
+    <section class="panel detail-panel">
+        <div class="empty" id="emptyState">
+            <div class="empty-mark">
+                <svg viewBox="0 0 64 64" width="72" height="72" fill="none" stroke="currentColor" stroke-width="2.5">
+                    <path d="M10 50 L24 30 L36 40 L54 14"></path>
+                    <path d="M44 14 H54 V24"></path>
+                    <path d="M8 56 H58"></path>
+                </svg>
+            </div>
+            <h2>选择一只股票开始</h2>
+            <p>支持沪深京 A 股实时行情、分时走势与前复权日K线，数据自动缓存到 MySQL。</p>
+            <div class="empty-tags">
+                <span>600000 浦发银行</span>
+                <span>000001 平安银行</span>
+                <span>300750 宁德时代</span>
+                <span>sh000001 上证指数</span>
+            </div>
+        </div>
+
+        <div class="stock-view" id="stockView" hidden>
+            <div class="stock-head">
+                <div class="stock-title">
+                    <h2 id="stockName">--</h2>
+                    <span class="stock-code" id="stockCode">--</span>
+                </div>
+                <div class="stock-actions">
+                    <span class="quote-time" id="quoteTime"></span>
+                    <button id="watchBtn" class="watch-btn">☆ 加自选</button>
+                </div>
+            </div>
+
+            <div class="price-row">
+                <span class="price" id="stockPrice">--</span>
+                <div class="change-group" id="stockChange"></div>
+            </div>
+
+            <div class="stat-grid" id="statGrid"></div>
+
+            <div class="chart-toolbar">
+                <div class="tabs" id="chartTabs">
+                    <button data-tab="minute" class="active">分时</button>
+                    <button data-tab="kline">日K</button>
+                </div>
+                <div class="range" id="klineRange" hidden>
+                    <button data-range="60">60日</button>
+                    <button data-range="120">120日</button>
+                    <button data-range="250" class="active">250日</button>
+                </div>
+                <span class="chart-hint" id="chartHint"></span>
+            </div>
+            <div class="chart" id="chart"></div>
+        </div>
+    </section>
+</main>
+
+<section class="risk-page" id="riskPage" hidden>
+    <div class="risk-hero">
+        <div>
+            <h2>回撤控制体系</h2>
+            <p>事前仓位约束 · 事中止损止盈 · 事后复盘与心态，把最大亏损算清楚再下单。</p>
+        </div>
+        <div class="risk-badge">保住本金 · 长期复利</div>
+    </div>
+
+    <div class="strategy-grid">
+        <article class="strategy-card stage-1">
+            <div class="strategy-head">
+                <span class="stage-no">01</span>
+                <h3>事前：仓位与分散</h3>
+                <span class="stage-tag">第一道防线</span>
+            </div>
+            <ul>
+                <li><strong>单笔风险硬上限：</strong>单笔亏损不超过总资金 1%-2%（保守 1%）。仓位 = 单笔最大风险 ÷（入场价 - 止损价），避免连续亏损伤本金。</li>
+                <li><strong>动态总仓位：</strong>震荡市 30%-50%，趋势不明或熊市 ≤20%；单行业、个股 ≤20%，永不满仓。</li>
+                <li><strong>分散配置：</strong>跨板块、低相关资产（股、债、黄金），用 ETF 或指数基金降低黑天鹅冲击。</li>
+                <li><strong>小资金试错：</strong>首次建仓 10%-15%，验证趋势后再加仓，杜绝一次性重仓。</li>
+            </ul>
+        </article>
+
+        <article class="strategy-card stage-2">
+            <div class="strategy-head">
+                <span class="stage-no">02</span>
+                <h3>事中：止损与止盈</h3>
+                <span class="stage-tag">核心防线</span>
+            </div>
+            <ul>
+                <li><strong>止损三原则：</strong>技术（破关键支撑或均线）、幅度（浮亏 5%-8%）、逻辑（买入理由失效），无条件执行，严禁摊亏或装死。</li>
+                <li><strong>联动降仓：</strong>账户从高点回撤 5% 减半仓、10% 降至 20% 以下、15% 强制空仓复盘。</li>
+                <li><strong>分档止盈：</strong>盈利后抬升止损（跟踪止损），或涨 10% 减 1/3、再涨 20% 再减 1/3，锁定利润。</li>
+            </ul>
+        </article>
+
+        <article class="strategy-card stage-3">
+            <div class="strategy-head">
+                <span class="stage-no">03</span>
+                <h3>事后：复盘与心态</h3>
+                <span class="stage-tag">长期保障</span>
+            </div>
+            <ul>
+                <li><strong>规则复盘：</strong>记录每笔交易的入场、止损与结果，持续优化系统，避免重复犯错。</li>
+                <li><strong>情绪管理：</strong>连续盈利防自大；大亏后停手，防止报复交易；接纳回撤是市场常态。</li>
+                <li><strong>能力圈原则：</strong>只做熟悉策略（如“二板断板反包”需严格信号），不碰看不懂的机会。</li>
+            </ul>
+        </article>
+    </div>
+
+    <div class="calc-grid">
+        <section class="calc-card calc-main">
+            <div class="calc-head calc-head-row">
+                <div>
+                    <h3>仓位与止损计算</h3>
+                    <p>选择股票自动计算止损位，或手动输入资金与止损价反推仓位。</p>
+                </div>
+                <div class="mode-tabs" id="calcModeTabs">
+                    <button data-mode="stock" class="active">股票选择</button>
+                    <button data-mode="fund">资金选择</button>
+                </div>
+            </div>
+
+            <div id="stockModePanel">
+                <div class="stock-pick">
+                    <div class="stock-search">
+                        <input id="riskStockInput" type="text" placeholder="输入股票代码或名称，如 600000 / 浦发银行" autocomplete="off" spellcheck="false">
+                        <div class="risk-suggest" id="riskSuggest" hidden></div>
+                    </div>
+                    <div class="stock-selected" id="riskStockSelected">未选择股票</div>
+                </div>
+                <div class="calc-form calc-form-3">
+                    <label>止损方式
+                        <select id="riskStopMode">
+                            <option value="pct5">幅度止损 5%</option>
+                            <option value="pct8">幅度止损 8%</option>
+                            <option value="ma5">跌破 5 日均线</option>
+                            <option value="ma10">跌破 10 日均线</option>
+                            <option value="ma20">跌破 20 日均线</option>
+                            <option value="low20">跌破 20 日最低价</option>
+                        </select>
+                    </label>
+                    <label>总资金（元）
+                        <input id="riskCapital" type="number" min="0" step="1000" value="100000">
+                    </label>
+                    <label>单笔风险（%）
+                        <input id="riskRisk" type="number" min="0.1" max="10" step="0.1" value="1">
+                    </label>
+                </div>
+                <div class="calc-result" id="stockStopResult">
+                    <div class="result-tip">请先在上方选择一只股票，系统会按当前价计算建议止损位与应亏金额。</div>
+                </div>
+            </div>
+
+            <div id="fundModePanel" hidden>
+                <div class="calc-form">
+                    <label>总资金（元）
+                        <input id="calcCapital" type="number" min="0" step="1000" value="100000">
+                    </label>
+                    <label>单笔风险比例（%）
+                        <input id="calcRisk" type="number" min="0.1" max="10" step="0.1" value="1">
+                    </label>
+                    <label>入场价（元）
+                        <input id="calcEntry" type="number" min="0.01" step="0.01" value="10.00">
+                    </label>
+                    <label>止损价（元）
+                        <input id="calcStop" type="number" min="0.01" step="0.01" value="9.40">
+                    </label>
+                </div>
+                <div class="calc-result" id="positionResult"></div>
+            </div>
+        </section>
+
+        <section class="calc-card">
+            <div class="calc-head">
+                <h3>账户回撤联动</h3>
+                <p>从账户高点计算回撤，按纪律强制限制总仓位。</p>
+            </div>
+            <div class="calc-form">
+                <label>账户峰值（元）
+                    <input id="drawdownPeak" type="number" min="1" step="1000" value="100000">
+                </label>
+                <label>当前权益（元）
+                    <input id="drawdownNow" type="number" min="0" step="1000" value="94000">
+                </label>
+            </div>
+            <div class="dd-scale">
+                <div><span>回撤 &lt;5%</span><strong>维持计划</strong></div>
+                <div><span>≥5%</span><strong>仓位减半</strong></div>
+                <div><span>≥10%</span><strong>≤20% 仓位</strong></div>
+                <div><span>≥15%</span><strong>强制空仓</strong></div>
+            </div>
+            <div class="calc-result" id="drawdownResult"></div>
+        </section>
+
+        <section class="calc-card">
+            <div class="calc-head">
+                <h3>持仓止损检查</h3>
+                <p>输入持仓成本、现价与股数，检查是否触发 5%-8% 止损线。</p>
+            </div>
+            <div class="calc-form">
+                <label>持仓成本（元）
+                    <input id="holdCost" type="number" min="0.01" step="0.01" value="10.00">
+                </label>
+                <label>当前价（元）
+                    <input id="holdNow" type="number" min="0.01" step="0.01" value="9.30">
+                </label>
+                <label>持仓股数
+                    <input id="holdShares" type="number" min="100" step="100" value="1000">
+                </label>
+            </div>
+            <div class="calc-result" id="holdResult"></div>
+        </section>
+    </div>
+
+    <div class="risk-note">
+        纪律提醒：所有计算仅作为仓位与止损的参考，不构成投资建议。止损触发后应无条件执行，严禁摊亏、装死或报复性交易；连续亏损时先停止交易，复盘后再回到市场。
+    </div>
+</section>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="/vendor/echarts.min.js"></script>
+<script src="/app.js?v=20261210"></script>
+</body>
+</html>
