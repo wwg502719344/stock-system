@@ -7,38 +7,43 @@ $dateStr = $now.ToString("yyyy-MM-dd")
 
 Write-Host "========== Git Auto Push - $timestamp =========="
 
-# ---------- Check: weekend or holiday? ----------
-$dayOfWeek = $now.DayOfWeek
-$isWeekend = ($dayOfWeek -eq "Saturday" -or $dayOfWeek -eq "Sunday")
-
-# Query China holiday API (handles statutory holidays + 调休 make-up workdays)
-$isHoliday = $false
+# ---------- Check: workday only (skip weekends + holidays, respect 调休) ----------
+$yyyymmdd = $now.ToString("yyyyMMdd")
+$isWorkday = $false
+$apiOk = $false
 try {
-    $resp = Invoke-RestMethod -Uri "https://timor.tech/api/holiday/info/$dateStr" -TimeoutSec 5
-    if ($resp.code -eq 0 -and $resp.holiday -and $resp.holiday.holiday -eq $true) {
-        $isHoliday = $true
-        Write-Host "[SKIP] Today is holiday: $($resp.holiday.name)"
+    $resp = Invoke-RestMethod -Uri "https://api.apihubs.cn/holiday/get?date=$yyyymmdd" -TimeoutSec 5
+    if ($resp.code -eq 0 -and $resp.data.list -and $resp.data.list.Count -gt 0) {
+        $apiOk = $true
+        # workday: 1=workday, 2=restday (includes weekend + statutory holiday)
+        if ($resp.data.list[0].workday -eq 1) {
+            $isWorkday = $true
+            Write-Host "[OK] workday (api), proceed"
+        } else {
+            Write-Host "[SKIP] restday (api: workday=$($resp.data.list[0].workday)), no execution"
+        }
+    } else {
+        Write-Host "[WARN] API returned code=$($resp.code), fallback to weekend check"
     }
 } catch {
-    Write-Host "[WARN] Holiday API unavailable, fall back to weekend check only"
+    Write-Host "[WARN] Holiday API failed, fallback to weekend check"
 }
 
-$skip = $false
-if ($isWeekend -and -not $isHoliday) {
-    Write-Host "[SKIP] Weekend, no execution"
-    $skip = $true
-}
-if ($isHoliday) {
-    Write-Host "[SKIP] Holiday, no execution"
-    $skip = $true
+if (-not $apiOk) {
+    # Fallback: pure weekend check (won't catch statutory holidays but better than nothing)
+    $dayOfWeek = $now.DayOfWeek
+    if ($dayOfWeek -eq "Saturday" -or $dayOfWeek -eq "Sunday") {
+        Write-Host "[SKIP] Weekend (fallback), no execution"
+    } else {
+        $isWorkday = $true
+        Write-Host "[OK] weekday (fallback), proceed"
+    }
 }
 
-if ($skip) {
+if (-not $isWorkday) {
     Write-Host "========== Skipped =========="
     exit 0
 }
-
-Write-Host "[OK] Today is a workday, proceed"
 
 $hasUncommitted = git status --porcelain 2>&1
 $stashed = $false
