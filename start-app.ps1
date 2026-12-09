@@ -28,7 +28,7 @@ try {
 
     if (-not (Test-Path $jar)) {
         $needBuild = $true
-    } elseif (Test-Path $pom -and (Get-Item $jar).LastWriteTime -lt (Get-Item $pom).LastWriteTime) {
+    } elseif ((Test-Path $pom) -and ((Get-Item $jar).LastWriteTime -lt (Get-Item $pom).LastWriteTime)) {
         $needBuild = $true
     }
     if (-not $needBuild) {
