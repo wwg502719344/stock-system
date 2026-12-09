@@ -1,4 +1,4 @@
-(() => {
+﻿(() => {
     'use strict';
 
     const UP = '#ef4b5b';
@@ -22,6 +22,15 @@
         riskStock: null,
         riskSuggestions: [],
         riskStockTimer: null,
+        // 持仓管理
+        sideTab: 'watch',
+        holdings: [],
+        holdingMap: new Map(),
+        hModalEditId: null,
+        hModalStock: null,
+        hModalStockTimer: null,
+        hModalStockSuggestions: [],
+        hModalKlineCache: new Map(),
     };
 
     const $ = (id) => document.getElementById(id);
@@ -31,8 +40,11 @@
     function init() {
         bindEvents();
         bindRiskTools();
+        bindSideTabs();
+        bindHoldingModal();
         loadOverview();
         loadWatchlist();
+        loadHoldings();
         handleRoute();
         setInterval(tick, 15000);
     }
@@ -161,7 +173,6 @@
         try {
             const data = await api('/api/market/overview');
             renderIndices(data.indices || []);
-            renderRank(data.gainers || [], data.losers || []);
             state.overviewErrorShown = false;
         } catch (error) {
             if (!silent && !state.overviewErrorShown) {
@@ -190,18 +201,20 @@
         if (!symbol) {
             return;
         }
-        if (state.view !== 'market') {
-            switchView('market', false);
-        }
         state.current = symbol;
         if (updateHash) {
             history.replaceState(null, '', '#' + symbol);
         }
         hideSuggest();
+        highlightWatch();
+
+        if (state.view === 'risk') {
+            linkRiskStock(symbol);
+            return;
+        }
 
         $('emptyState').hidden = true;
         $('stockView').hidden = false;
-        highlightWatch();
 
         try {
             const quote = await api('/api/stocks/' + symbol + '/quote');
@@ -758,8 +771,8 @@
             button.classList.toggle('active', button.dataset.view === view);
         });
         $('riskPage').hidden = !onRisk;
+        $('detailPanel').hidden = onRisk;
         $('indexBar').hidden = onRisk;
-        document.querySelector('main.layout').hidden = onRisk;
         hideSuggest();
         if (updateHash) {
             history.replaceState(null, '', onRisk ? '#risk' : (state.current ? '#' + state.current : '#'));
@@ -769,6 +782,9 @@
         }
         if (onRisk) {
             calculateAll();
+            if (state.current) {
+                linkRiskStock(state.current);
+            }
         }
     }
 
@@ -780,50 +796,13 @@
             'riskCapital', 'riskRisk',
         ].forEach((id) => $(id).addEventListener('input', calculateAll));
         $('riskStopMode').addEventListener('change', calculateAll);
-
-        $('calcModeTabs').addEventListener('click', (event) => {
-            const button = event.target.closest('button[data-mode]');
-            if (button) {
-                setCalcMode(button.dataset.mode);
-            }
-        });
-
-        bindRiskStockSearch();
         calculateAll();
     }
 
     function setCalcMode(mode) {
         state.calcMode = mode;
-        document.querySelectorAll('#calcModeTabs button').forEach((button) => {
-            button.classList.toggle('active', button.dataset.mode === mode);
-        });
         $('stockModePanel').hidden = mode !== 'stock';
         $('fundModePanel').hidden = mode !== 'fund';
-    }
-
-    function bindRiskStockSearch() {
-        const input = $('riskStockInput');
-        input.addEventListener('input', () => {
-            clearTimeout(state.riskStockTimer);
-            const query = input.value.trim();
-            if (!query) {
-                hideRiskSuggest();
-                return;
-            }
-            state.riskStockTimer = setTimeout(() => runRiskSearch(query), 220);
-        });
-        input.addEventListener('keydown', (event) => {
-            if (event.key === 'Enter' && state.riskSuggestions.length) {
-                chooseRiskStock(state.riskSuggestions[0]);
-            } else if (event.key === 'Escape') {
-                hideRiskSuggest();
-            }
-        });
-        document.addEventListener('click', (event) => {
-            if (!$('riskStockInput').closest('.stock-search').contains(event.target)) {
-                hideRiskSuggest();
-            }
-        });
     }
 
     async function runRiskSearch(query) {
@@ -859,13 +838,14 @@
     }
 
     function chooseRiskStock(item) {
-        $('riskStockInput').value = '';
-        hideRiskSuggest();
+        linkRiskStock(item.symbol);
+    }
+
+    function linkRiskStock(symbol) {
         const selected = $('riskStockSelected');
         selected.classList.remove('active');
         selected.textContent = '加载行情中…';
 
-        const symbol = item.symbol;
         Promise.all([
             api('/api/stocks/' + symbol + '/quote'),
             api('/api/stocks/' + symbol + '/kline?limit=60'),
@@ -873,6 +853,17 @@
             state.riskStock = {symbol, quote, kline};
             renderRiskSelected(quote);
             calcStockStop();
+
+            // 联动持仓止损检查：如果有该股票持仓，自动填成本/现价/股数
+            const holding = (state.holdings || []).find((h) => h.symbol === symbol);
+            if (holding) {
+                $('holdCost').value = holding.cost || 10;
+                $('holdNow').value = quote.price || 0;
+                $('holdShares').value = holding.shares || 100;
+            } else {
+                $('holdNow').value = quote.price || 0;
+            }
+            calcHolding();
         }).catch((error) => {
             state.riskStock = null;
             selected.textContent = '加载失败，请重试';
@@ -1203,6 +1194,7 @@
     async function tick() {
         state.tick += 1;
         await Promise.all([loadOverview(true), loadWatchlist(true)]);
+        refreshHoldingQuotes(true);
         if (!state.current) {
             return;
         }
@@ -1333,5 +1325,554 @@
         state.toastTimer = setTimeout(() => {
             box.hidden = true;
         }, 3200);
+    }
+
+    // ==================== 持仓管理 ====================
+
+    function bindSideTabs() {
+        document.querySelectorAll('.side-tabs button[data-side-tab]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                switchSideTab(btn.dataset.sideTab);
+            });
+        });
+    }
+
+    function switchSideTab(tab) {
+        state.sideTab = tab;
+        document.querySelectorAll('.side-tabs button').forEach((btn) => {
+            btn.classList.toggle('active', btn.dataset.sideTab === tab);
+        });
+        $('sideTabWatch').hidden = tab !== 'watch';
+        $('sideTabHolding').hidden = tab !== 'holding';
+        if (tab === 'holding') {
+            refreshHoldingQuotes();
+        }
+    }
+
+    async function loadHoldings() {
+        try {
+            const list = await api('/api/holdings');
+            state.holdings = list;
+            state.holdingMap = new Map(list.map((h) => [h.id, h]));
+            renderHoldings();
+            refreshHoldingQuotes();
+        } catch (error) {
+            renderHoldingEmpty('持仓加载失败：' + error.message);
+        }
+    }
+
+    async function refreshHoldingQuotes(silent = false) {
+        if (!state.holdings.length) {
+            renderHoldings();
+            return;
+        }
+        // 拉行情 + K 线（技术止损需要）
+        const promises = state.holdings.map(async (h) => {
+            try {
+                const [quote, kline] = await Promise.all([
+                    api('/api/stocks/' + h.symbol + '/quote'),
+                    api('/api/stocks/' + h.symbol + '/kline?limit=60'),
+                ]);
+                state.hModalKlineCache.set(h.symbol, kline);
+                return { holding: h, quote, kline };
+            } catch (ignored) {
+                return { holding: h, quote: null, kline: null };
+            }
+        });
+        const results = await Promise.all(promises);
+        // 合并行情到 holding 对象
+        const enriched = state.holdings.map((h) => {
+            const match = results.find((r) => r.holding.id === h.id);
+            if (match && match.quote) {
+                return { ...h, quote: match.quote, kline: match.kline };
+            }
+            return { ...h, quote: null, kline: null };
+        });
+        state.holdings = enriched;
+        renderHoldings();
+    }
+
+    function renderHoldings() {
+        // 汇总
+        renderHoldingSummary();
+        // 列表
+        const list = $('holdingList');
+        list.innerHTML = '';
+
+        if (!state.holdings.length) {
+            const empty = el('div', 'holding-empty', '还没有持仓配置\n点击上方「+ 新增持仓」开始管理');
+            list.append(empty);
+            return;
+        }
+
+        // 按距止损距离排序（最危险的排前面）
+        const sorted = [...state.holdings].sort((a, b) => {
+            const da = getDistanceToStop(a);
+            const db = getDistanceToStop(b);
+            if (da === null && db === null) return 0;
+            if (da === null) return 1;
+            if (db === null) return -1;
+            return da - db;
+        });
+
+        sorted.forEach((h) => list.append(renderHoldingItem(h)));
+    }
+
+    function renderHoldingEmpty(msg) {
+        $('holdingSummary').innerHTML = '<div class="hs-empty">' + msg + '</div>';
+        $('holdingList').innerHTML = '';
+    }
+
+    function renderHoldingSummary() {
+        const box = $('holdingSummary');
+        if (!state.holdings.length) {
+            box.innerHTML = '<div class="hs-empty">暂无持仓</div>';
+            return;
+        }
+
+        let totalCost = 0;
+        let totalMarketValue = 0;
+        let totalPnl = 0;
+        let pnlCount = 0;
+        let triggeredCount = 0;
+        let nearCount = 0;
+
+        state.holdings.forEach((h) => {
+            const costNum = Number(h.cost || 0);
+            const shares = Number(h.shares || 0);
+            const costAmount = costNum * shares;
+            totalCost += costAmount;
+
+            if (h.quote && Number.isFinite(h.quote.price)) {
+                const marketValue = h.quote.price * shares;
+                totalMarketValue += marketValue;
+                totalPnl += marketValue - costAmount;
+                pnlCount++;
+            }
+
+            const dist = getDistanceToStop(h);
+            if (dist !== null) {
+                if (dist <= 0) triggeredCount++;
+                else if (dist <= 3) nearCount++;
+            }
+        });
+
+        const trend = trendClass(totalPnl);
+        const marketValuePct = totalCost ? ((totalMarketValue - totalCost) / totalCost * 100) : 0;
+
+        let warnTag = '';
+        if (triggeredCount > 0) {
+            warnTag = '<span class="hi-tag triggered" style="margin-left:auto">⚠ ' + triggeredCount + ' 只已触发止损</span>';
+        } else if (nearCount > 0) {
+            warnTag = '<span class="hi-tag near" style="margin-left:auto">⚡ ' + nearCount + ' 只接近止损</span>';
+        }
+
+        box.innerHTML = `
+            <div class="hs-row">
+                <span class="hs-label">总市值</span>
+                <span class="hs-value">${money(totalMarketValue)}</span>
+            </div>
+            <div class="hs-row">
+                <span class="hs-label">总成本</span>
+                <span class="hs-value">${money(totalCost)}</span>
+            </div>
+            <div class="hs-row">
+                <span class="hs-label">总盈亏</span>
+                <span class="hs-value ${trend}">${totalPnl >= 0 ? '+' : ''}${money(totalPnl)} <small>${totalCost ? (marketValuePct >= 0 ? '+' : '') + marketValuePct.toFixed(2) + '%' : '--'}</small></span>
+            </div>
+            <div class="hs-sub">
+                <span>持仓数 <b>${state.holdings.length}</b></span>
+                <span>行情有效 <b>${pnlCount}</b></span>
+                ${warnTag}
+            </div>`;
+    }
+
+    function renderHoldingItem(h) {
+        const item = el('div', 'holding-item');
+        item.dataset.id = String(h.id);
+
+        const cost = Number(h.cost || 0);
+        const shares = Number(h.shares || 0);
+        const name = h.quote ? h.quote.name : '--';
+        const code = (h.symbol || '').toUpperCase();
+        const price = h.quote ? h.quote.price : null;
+
+        // 盈亏计算
+        let pnl = null, pnlPct = null, trend = 'flat';
+        if (price !== null && Number.isFinite(price)) {
+            pnl = (price - cost) * shares;
+            pnlPct = cost > 0 ? ((price - cost) / cost) * 100 : 0;
+            trend = trendClass(pnlPct);
+        }
+
+        // 止损价
+        const stop = calculateStopForHolding(h);
+        const dist = getDistanceToStop(h);
+
+        // 样式类
+        let itemClass = '';
+        let stopClass = '';
+        let stopDistClass = 'safe';
+        let stopDistText = '';
+        let stopLabel = stop ? stop.label : '--';
+        let stopPriceText = stop ? fmtNum(stop.price) : '计算中…';
+
+        if (dist === null) {
+            stopDistText = 'K线不足';
+        } else if (dist <= 0) {
+            itemClass = 'danger';
+            stopClass = 'triggered';
+            stopDistClass = 'danger';
+            stopDistText = '已触发';
+        } else if (dist <= 3) {
+            itemClass = 'warn';
+            stopDistClass = 'warn';
+            stopDistText = '-' + dist.toFixed(1) + '%';
+        } else {
+            stopDistText = '-' + dist.toFixed(1) + '%';
+        }
+
+        if (itemClass) item.classList.add(itemClass);
+
+        const rowPrice = price !== null
+            ? `<div class="hi-quote">
+                   <span class="hi-price ${trend}">${fmtNum(price)}</span>
+                   <span class="hi-pct ${trend}">${pnl !== null ? (pnl >= 0 ? '+' : '') + pnlPct.toFixed(2) + '%' : '--'}</span>
+               </div>`
+            : `<div class="hi-quote">
+                   <span class="hi-price flat">加载行情…</span>
+               </div>`;
+
+        const rowStop = stop
+            ? `<div class="hi-stop ${stopClass}">
+                   <span class="hi-stop-label">止损(${stopLabel})</span>
+                   <span class="hi-stop-price">${stopPriceText}</span>
+                   <span class="hi-stop-dist ${stopDistClass}">${stopDistText}</span>
+               </div>`
+            : `<div class="hi-stop ${stopClass}">
+                   <span class="hi-stop-label">止损</span>
+                   <span class="hi-stop-price" style="color:var(--muted);font-weight:normal">${stopPriceText}</span>
+                   <span class="hi-stop-dist ${stopDistClass}">${stopDistText}</span>
+               </div>`;
+
+        item.innerHTML = `
+            <div class="hi-head">
+                <div>
+                    <span class="hi-name">${name}</span>
+                    <span class="hi-code">${code}</span>
+                </div>
+                <div class="hi-actions">
+                    <button class="hi-edit" title="编辑">✎</button>
+                    <button class="hi-delete" title="删除">✕</button>
+                </div>
+            </div>
+            ${rowPrice}
+            <div class="hi-stats">
+                <div class="hi-stat"><span>成本</span><b>${fmtNum(cost)}</b></div>
+                <div class="hi-stat"><span>股数</span><b>${shares.toLocaleString()}</b></div>
+                <div class="hi-stat"><span>市值</span><b>${price !== null ? money(price * shares) : '--'}</b></div>
+                <div class="hi-stat"><span>盈亏</span><b class="${trend}">${pnl !== null ? (pnl >= 0 ? '+' : '') + money(pnl) : '--'}</b></div>
+                <div class="hi-stat"><span>成本额</span><b>${money(cost * shares)}</b></div>
+            </div>
+            ${rowStop}`;
+
+        item.querySelector('.hi-edit').addEventListener('click', () => openHoldingModal(h));
+        item.querySelector('.hi-delete').addEventListener('click', () => confirmDeleteHolding(h));
+
+        item.addEventListener('click', (e) => {
+            if (e.target.closest('.hi-actions')) return;
+            if (h.symbol) selectStock(h.symbol);
+        });
+
+        return item;
+    }
+
+    function calculateStopForHolding(h) {
+        const mode = h.stopMode;
+        const price = h.quote ? h.quote.price : null;
+        if (price === null || !Number.isFinite(price)) return null;
+
+        if (mode === 'pct') {
+            const pct = Number(h.stopValue) || 5;
+            return { price: price * (1 - pct / 100), label: pct + '%' };
+        }
+        // 技术位需要 K 线
+        const kline = h.kline || h._klineCached || state.hModalKlineCache.get(h.symbol);
+        if (!kline || kline.length < 5) return null;
+
+        if (mode === 'ma5') return wrapMa(kline, 5, 'MA5');
+        if (mode === 'ma10') return wrapMa(kline, 10, 'MA10');
+        if (mode === 'ma20') return wrapMa(kline, 20, 'MA20');
+        if (mode === 'low20') {
+            const low = lowestOf(kline, 20);
+            return low !== null ? { price: low, label: '20日低' } : null;
+        }
+        return null;
+    }
+
+    function wrapMa(kline, days, label) {
+        const ma = movingAverageOf(kline, days);
+        return ma !== null ? { price: ma, label: label } : null;
+    }
+
+    function getDistanceToStop(h) {
+        const stop = calculateStopForHolding(h);
+        const price = h.quote ? h.quote.price : null;
+        if (!stop || price === null || !Number.isFinite(price)) return null;
+        return ((price - stop.price) / price) * 100;
+    }
+
+    // ==================== 持仓 Modal ====================
+
+    function bindHoldingModal() {
+        $('addHoldingBtn').addEventListener('click', () => openHoldingModal(null));
+        $('holdingModalClose').addEventListener('click', closeHoldingModal);
+        $('hmCancel').addEventListener('click', closeHoldingModal);
+        $('holdingModal').querySelector('.modal-mask').addEventListener('click', closeHoldingModal);
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && !$('holdingModal').hidden) closeHoldingModal();
+        });
+
+        $('hmStopMode').addEventListener('change', onHmStopModeChange);
+        ['hmCost', 'hmShares', 'hmStopValue'].forEach((id) => $(id).addEventListener('input', updateHmPreview));
+
+        $('hmSave').addEventListener('click', saveHolding);
+
+        // 股票搜索
+        bindHmStockSearch();
+    }
+
+    function bindHmStockSearch() {
+        const input = $('hmStockInput');
+        input.addEventListener('input', () => {
+            clearTimeout(state.hModalStockTimer);
+            const query = input.value.trim();
+            if (!query) {
+                hideHmSuggest();
+                return;
+            }
+            state.hModalStockTimer = setTimeout(() => runHmSearch(query), 220);
+        });
+        input.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter' && state.hModalStockSuggestions.length) {
+                chooseHmStock(state.hModalStockSuggestions[0]);
+            } else if (event.key === 'Escape') {
+                hideHmSuggest();
+            }
+        });
+        document.addEventListener('click', (event) => {
+            if (!$('hmStockInput').closest('.modal-stock-search').contains(event.target)) {
+                hideHmSuggest();
+            }
+        });
+    }
+
+    async function runHmSearch(query) {
+        try {
+            const items = await api('/api/stocks/search?q=' + encodeURIComponent(query));
+            state.hModalStockSuggestions = items;
+            renderHmSuggest(items);
+        } catch (error) {
+            hideHmSuggest();
+        }
+    }
+
+    function renderHmSuggest(items) {
+        const box = $('hmSuggest');
+        box.innerHTML = '';
+        if (!items.length) {
+            box.append(el('div', 'suggest-empty', '未找到匹配的股票'));
+            box.hidden = false;
+            return;
+        }
+        items.slice(0, 10).forEach((item) => {
+            const row = el('div', 'suggest-item');
+            row.append(el('span', 'name', item.name), el('span', 'code', item.symbol.toUpperCase()));
+            row.addEventListener('click', () => chooseHmStock(item));
+            box.append(row);
+        });
+        box.hidden = false;
+    }
+
+    function hideHmSuggest() {
+        $('hmSuggest').hidden = true;
+        state.hModalStockSuggestions = [];
+    }
+
+    function chooseHmStock(item) {
+        $('hmStockInput').value = '';
+        hideHmSuggest();
+        state.hModalStock = item;
+        const selected = $('hmStockSelected');
+        selected.classList.add('active');
+        selected.innerHTML = '<span class="ss-name">' + item.name + '</span><span class="ss-meta">' + item.symbol.toUpperCase() + '</span>';
+        updateHmPreview();
+    }
+
+    function openHoldingModal(holding) {
+        state.hModalEditId = holding ? holding.id : null;
+        state.hModalStock = null;
+
+        $('holdingModalTitle').textContent = holding ? '编辑持仓' : '新增持仓';
+        $('hmStockInput').value = '';
+        const selected = $('hmStockSelected');
+        selected.classList.remove('active');
+        selected.textContent = '未选择股票';
+
+        if (holding) {
+            // 编辑模式
+            state.hModalStock = { symbol: holding.symbol, name: holding.quote ? holding.quote.name : '--' };
+            selected.classList.add('active');
+            selected.innerHTML = '<span class="ss-name">' + (holding.quote ? holding.quote.name : '--') + '</span><span class="ss-meta">' + holding.symbol.toUpperCase() + '</span>';
+            $('hmCost').value = Number(holding.cost).toFixed(2);
+            $('hmShares').value = holding.shares;
+            $('hmStopMode').value = holding.stopMode;
+            if (holding.stopMode === 'pct') {
+                $('hmStopValue').value = holding.stopValue || 5;
+                $('hmStopValueLabel').hidden = false;
+            } else {
+                $('hmStopValueLabel').hidden = true;
+            }
+        } else {
+            // 新增模式
+            $('hmCost').value = '';
+            $('hmShares').value = '';
+            $('hmStopMode').value = 'pct';
+            $('hmStopValue').value = '5';
+            $('hmStopValueLabel').hidden = false;
+        }
+
+        updateHmPreview();
+        $('holdingModal').hidden = false;
+        setTimeout(() => $('hmStockInput').focus(), 50);
+    }
+
+    function closeHoldingModal() {
+        $('holdingModal').hidden = true;
+        state.hModalEditId = null;
+        state.hModalStock = null;
+        hideHmSuggest();
+    }
+
+    function onHmStopModeChange() {
+        const mode = $('hmStopMode').value;
+        $('hmStopValueLabel').hidden = mode !== 'pct';
+        updateHmPreview();
+    }
+
+    function updateHmPreview() {
+        const preview = $('hmPreview');
+        const stock = state.hModalStock;
+        if (!stock) {
+            preview.hidden = true;
+            return;
+        }
+        const cost = readNumber('hmCost');
+        const shares = readNumber('hmShares');
+        if (cost === null || shares === null || cost <= 0 || shares <= 0) {
+            preview.hidden = true;
+            return;
+        }
+
+        const mode = $('hmStopMode').value;
+        const stopVal = readNumber('hmStopValue');
+        const costAmount = cost * shares;
+        let stopPrice;
+        let modeLabel;
+
+        if (mode === 'pct') {
+            const pct = stopVal || 5;
+            stopPrice = cost * (1 - pct / 100);
+            modeLabel = pct + '%';
+        } else {
+            stopPrice = null;
+            modeLabel = mode.toUpperCase();
+        }
+
+        let riskAmount = '';
+        if (stopPrice !== null && stopPrice < cost) {
+            riskAmount = money((cost - stopPrice) * shares);
+        }
+
+        preview.hidden = false;
+        preview.classList.remove('warn');
+
+        let warnHtml = '';
+        if (stopPrice !== null && stopPrice >= cost) {
+            warnHtml = '<div class="mp-warn">⚠ 止损价高于或等于成本价，不构成有效止损</div>';
+            preview.classList.add('warn');
+        }
+
+        preview.innerHTML = `
+            <div class="mp-title">配置预览</div>
+            <div class="mp-rows">
+                <span>成本金额</span><b>${money(costAmount)}</b>
+                <span>止损方式</span><b>${modeLabel}</b>
+                ${stopPrice !== null ? `<span>止损价</span><b>${fmtNum(stopPrice)}</b>` : `<span>止损价</span><b>技术位自动计算</b>`}
+                ${riskAmount ? `<span>触发亏损</span><b>${riskAmount}</b>` : ''}
+            </div>
+            ${warnHtml}`;
+    }
+
+    async function saveHolding() {
+        const stock = state.hModalStock;
+        const cost = readNumber('hmCost');
+        const shares = readNumber('hmShares');
+        const stopMode = $('hmStopMode').value;
+        const stopValue = stopMode === 'pct' ? readNumber('hmStopValue') : null;
+
+        if (!stock) {
+            toast('请先选择股票');
+            return;
+        }
+        if (cost === null || cost <= 0) {
+            toast('请输入有效的持仓成本');
+            return;
+        }
+        if (shares === null || shares <= 0) {
+            toast('请输入有效的持仓股数');
+            return;
+        }
+
+        const body = {
+            symbol: stock.symbol,
+            cost: cost,
+            shares: shares,
+            stopMode: stopMode,
+            stopValue: stopMode === 'pct' ? (stopValue || 5) : null,
+        };
+
+        try {
+            if (state.hModalEditId !== null) {
+                await api('/api/holdings/' + state.hModalEditId, {
+                    method: 'PUT',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(body),
+                });
+                toast('持仓已更新');
+            } else {
+                await api('/api/holdings', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(body),
+                });
+                toast('持仓已添加');
+            }
+            closeHoldingModal();
+            await loadHoldings();
+        } catch (error) {
+            toast('保存失败：' + error.message);
+        }
+    }
+
+    async function confirmDeleteHolding(h) {
+        if (!confirm('确定删除「' + (h.quote ? h.quote.name : h.symbol) + '」的持仓配置？')) return;
+        try {
+            await api('/api/holdings/' + h.id, {method: 'DELETE'});
+            toast('持仓已删除');
+            await loadHoldings();
+        } catch (error) {
+            toast('删除失败：' + error.message);
+        }
     }
 })();
