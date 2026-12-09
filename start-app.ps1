@@ -2,6 +2,19 @@ $ErrorActionPreference = 'Stop'
 
 Push-Location $PSScriptRoot
 try {
+    $envFile = Join-Path $PSScriptRoot 'db.env'
+    if (Test-Path $envFile) {
+        Get-Content $envFile | Where-Object { $_ -match '^\s*[^#][^=]*=' } | ForEach-Object {
+            $key, $value = $_ -split '=', 2
+            [Environment]::SetEnvironmentVariable($key.Trim(), $value.Trim(), 'Process')
+        }
+    }
+    foreach ($name in @('DB_URL', 'DB_USERNAME')) {
+        if (-not [Environment]::GetEnvironmentVariable($name)) {
+            throw "$name is not set. Copy db.env.example to db.env and fill in your cloud MySQL connection."
+        }
+    }
+
     $java = (Get-Command java -ErrorAction SilentlyContinue).Source
     if (-not $java) {
         throw 'java not found in PATH. Please install JDK 17.'

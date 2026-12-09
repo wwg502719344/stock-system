@@ -20,6 +20,9 @@ stockdb/
 *.trace.db
 mysql-data/
 
+# Local secrets
+db.env
+
 # Logs
 *.log
 logs/

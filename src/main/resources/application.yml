@@ -9,14 +9,13 @@ spring:
   application:
     name: stock-system
   datasource:
-    url: jdbc:h2:file:./stockdb/stock_system;AUTO_SERVER=TRUE;MODE=MySQL;DATABASE_TO_LOWER=TRUE
-    username: sa
-    password:
-    driver-class-name: org.h2.Driver
-  h2:
-    console:
-      enabled: true
-      path: /h2-console
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 1
   jpa:
     hibernate:
       ddl-auto: none
@@ -25,7 +24,7 @@ spring:
       hibernate:
         jdbc:
           batch_size: 50
-        dialect: org.hibernate.dialect.H2Dialect
+        dialect: org.hibernate.dialect.MySQLDialect
   sql:
     init:
       mode: always
