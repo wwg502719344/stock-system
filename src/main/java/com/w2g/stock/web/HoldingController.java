@@ -55,6 +55,17 @@ public class HoldingController {
         return Map.of("id", id, "deleted", true);
     }
 
+    @PostMapping("/{id}/adjust")
+    public Map<String, Object> adjust(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        BigDecimal price = decimal(body.get("price"));
+        long deltaShares = Long.valueOf(body.get("shares").toString());
+        Holding result = holdingService.adjust(id, price, deltaShares);
+        if (result == null) {
+            return Map.of("id", id, "closed", true);
+        }
+        return Map.of("holding", result);
+    }
+
     private BigDecimal decimal(Object value) {
         if (value instanceof BigDecimal bd) {
             return bd;

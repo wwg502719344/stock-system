@@ -1614,6 +1614,16 @@ button {
     color: var(--up);
 }
 
+.hi-actions .hi-add:hover {
+    background: rgba(239, 75, 91, 0.15);
+    color: var(--up);
+}
+
+.hi-actions .hi-reduce:hover {
+    background: rgba(34, 176, 125, 0.15);
+    color: var(--down);
+}
+
 .hi-quote {
     display: flex;
     justify-content: space-between;
@@ -1963,6 +1973,43 @@ button {
 
 .modal-preview.warn .mp-title {
     color: #ffb4bb;
+}
+
+.modal-preview.ok {
+    background: rgba(34, 176, 125, 0.06);
+    border-color: rgba(34, 176, 125, 0.25);
+}
+
+.modal-preview.ok .mp-title {
+    color: var(--down);
+}
+
+.adjust-summary {
+    margin-bottom: 14px;
+    padding: 12px 14px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 8px;
+}
+
+.adjust-summary .as-title {
+    font-weight: 600;
+    font-size: 13px;
+    color: var(--text);
+    margin-bottom: 8px;
+}
+
+.adjust-summary .as-row {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    padding: 2px 0;
+    color: var(--muted);
+}
+
+.adjust-summary .as-row b {
+    font-weight: 500;
+    color: var(--text);
 }
 
 @media (max-width: 680px) {

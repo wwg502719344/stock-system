@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>A股行情终端</title>
-    <link rel="stylesheet" href="/style.css?v=20261210h">
+    <link rel="stylesheet" href="/style.css?v=20261211b">
 </head>
 <body>
 <header class="topbar">
@@ -316,7 +316,33 @@
     </div>
 </div>
 
+<div class="modal" id="adjustModal" hidden>
+    <div class="modal-mask"></div>
+    <div class="modal-panel">
+        <div class="modal-head">
+            <h3 id="adjustModalTitle">加仓</h3>
+            <button class="modal-close" id="adjustModalClose">×</button>
+        </div>
+        <div class="modal-body">
+            <div class="adjust-summary" id="adjustSummary"></div>
+            <div class="form-grid">
+                <label>成交价（元）
+                    <input id="adjPrice" type="number" min="0.01" step="0.01" placeholder="如 10.50">
+                </label>
+                <label id="adjSharesLabel">加仓股数
+                    <input id="adjShares" type="number" min="100" step="100" placeholder="如 100">
+                </label>
+            </div>
+            <div class="modal-preview" id="adjPreview" hidden></div>
+        </div>
+        <div class="modal-foot">
+            <button class="btn-cancel" id="adjCancel">取消</button>
+            <button class="btn-primary" id="adjConfirm">确认</button>
+        </div>
+    </div>
+</div>
+
 <script src="/vendor/echarts.min.js"></script>
-<script src="/app.js?v=20261210h"></script>
+<script src="/app.js?v=20261211c"></script>
 </body>
 </html>

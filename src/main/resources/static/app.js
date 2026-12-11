@@ -1,4 +1,4 @@
-﻿(() => {
+(() => {
     'use strict';
 
     const UP = '#ef4b5b';
@@ -31,6 +31,9 @@
         hModalStockTimer: null,
         hModalStockSuggestions: [],
         hModalKlineCache: new Map(),
+        // 加仓/减仓调整
+        adjustMode: 'add', // 'add' | 'reduce'
+        adjustHolding: null,
     };
 
     const $ = (id) => document.getElementById(id);
@@ -42,6 +45,7 @@
         bindRiskTools();
         bindSideTabs();
         bindHoldingModal();
+        bindAdjustModal();
         loadOverview();
         loadWatchlist();
         loadHoldings();
@@ -1562,6 +1566,8 @@
                     <span class="hi-code">${code}</span>
                 </div>
                 <div class="hi-actions">
+                    <button class="hi-add" title="加仓">＋</button>
+                    <button class="hi-reduce" title="减仓">－</button>
                     <button class="hi-edit" title="编辑">✎</button>
                     <button class="hi-delete" title="删除">✕</button>
                 </div>
@@ -1578,6 +1584,8 @@
 
         item.querySelector('.hi-edit').addEventListener('click', () => openHoldingModal(h));
         item.querySelector('.hi-delete').addEventListener('click', () => confirmDeleteHolding(h));
+        item.querySelector('.hi-add').addEventListener('click', (e) => { e.stopPropagation(); openAdjustModal(h, 'add'); });
+        item.querySelector('.hi-reduce').addEventListener('click', (e) => { e.stopPropagation(); openAdjustModal(h, 'reduce'); });
 
         item.addEventListener('click', (e) => {
             if (e.target.closest('.hi-actions')) return;
@@ -1873,6 +1881,153 @@
             await loadHoldings();
         } catch (error) {
             toast('删除失败：' + error.message);
+        }
+    }
+
+    // ==================== 加仓 / 减仓 ====================
+
+    function bindAdjustModal() {
+        $('adjustModalClose').addEventListener('click', closeAdjustModal);
+        $('adjCancel').addEventListener('click', closeAdjustModal);
+        $('adjustModal').querySelector('.modal-mask').addEventListener('click', closeAdjustModal);
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && !$('adjustModal').hidden) closeAdjustModal();
+        });
+
+        ['adjPrice', 'adjShares'].forEach((id) => $(id).addEventListener('input', updateAdjustPreview));
+        $('adjConfirm').addEventListener('click', confirmAdjust);
+    }
+
+    function openAdjustModal(h, mode) {
+        state.adjustMode = mode;
+        state.adjustHolding = h;
+
+        const isAdd = mode === 'add';
+        $('adjustModalTitle').textContent = isAdd ? '加仓' : '减仓';
+        $('adjSharesLabel').firstChild.textContent = isAdd ? '加仓股数' : '减仓股数';
+
+        // 当前持仓信息
+        const cost = Number(h.cost || 0);
+        const shares = Number(h.shares || 0);
+        const name = h.quote ? h.quote.name : h.symbol.toUpperCase();
+        const price = h.quote ? h.quote.price : null;
+
+        $('adjustSummary').innerHTML = `
+            <div class="as-title">${name} · ${h.symbol.toUpperCase()}</div>
+            <div class="as-row"><span>当前成本</span><b>${fmtNum(cost)}</b></div>
+            <div class="as-row"><span>当前股数</span><b>${shares.toLocaleString()}</b></div>
+            <div class="as-row"><span>当前市值</span><b>${price !== null ? money(price * shares) : '--'}</b></div>
+        `;
+
+        // 默认成交价填现价
+        $('adjPrice').value = price !== null ? Number(price).toFixed(2) : cost.toFixed(2);
+        $('adjShares').value = '100';
+
+        updateAdjustPreview();
+        $('adjustModal').hidden = false;
+        setTimeout(() => $('adjPrice').focus(), 50);
+    }
+
+    function closeAdjustModal() {
+        $('adjustModal').hidden = true;
+        state.adjustHolding = null;
+    }
+
+    function updateAdjustPreview() {
+        const preview = $('adjPreview');
+        const h = state.adjustHolding;
+        if (!h) { preview.hidden = true; return; }
+
+        const price = readNumber('adjPrice');
+        const inputShares = readNumber('adjShares');
+        if (price === null || inputShares === null || price <= 0 || inputShares <= 0) {
+            preview.hidden = true; return;
+        }
+
+        const isAdd = state.adjustMode === 'add';
+        const delta = isAdd ? inputShares : -inputShares;
+        const oldCost = Number(h.cost || 0);
+        const oldShares = Number(h.shares || 0);
+        const newShares = oldShares + delta;
+
+        if (newShares <= 0) {
+            preview.hidden = false;
+            preview.classList.add('warn');
+            preview.classList.remove('ok');
+            preview.innerHTML = '<div class="mp-warn">减仓后股数为 0，将直接清仓删除该持仓</div>';
+            return;
+        }
+
+        if (newShares < 0) {
+            preview.hidden = false;
+            preview.classList.add('warn');
+            preview.classList.remove('ok');
+            preview.innerHTML = '<div class="mp-warn">减仓股数超过当前持仓（当前 ' + oldShares.toLocaleString() + ' 股）</div>';
+            return;
+        }
+
+        const oldCostAmount = oldCost * oldShares;
+        const adjustAmount = price * delta;
+        // 统一资金流口径：新成本 = (原总成本 + 本次成交金额) / 新股数
+        const newCost = (oldCostAmount + adjustAmount) / newShares;
+        const marketValue = newShares * price;
+
+        preview.hidden = false;
+        preview.classList.remove('warn');
+        preview.classList.add('ok');
+
+        // 成本变化：两种操作都显示，成本降低 = 好事（绿），成本升高 = 坏事（红）
+        const costDiff = newCost - oldCost;
+        let costChangeHtml;
+        if (Math.abs(costDiff) < 0.002) {
+            costChangeHtml = '<span>成本变化</span><b style="color:var(--muted)">持平</b>';
+        } else if (costDiff < 0) {
+            costChangeHtml = '<span>成本变化</span><b style="color:var(--down)">↓ ' + fmtNum(costDiff) + '</b>';
+        } else {
+            costChangeHtml = '<span>成本变化</span><b style="color:var(--up)">↑ +' + fmtNum(costDiff) + '</b>';
+        }
+
+        preview.innerHTML = `
+            <div class="mp-title">调整预览</div>
+            <div class="mp-rows">
+                <span>${isAdd ? '加仓金额' : '减仓收回'}</span><b>${money(Math.abs(adjustAmount))}</b>
+                <span>调整后股数</span><b>${newShares.toLocaleString()} 股</b>
+                <span>新成本</span><b>${fmtNum(newCost)}</b>
+                ${costChangeHtml}
+                <span>调整后市值</span><b>${money(marketValue)}</b>
+            </div>`;
+    }
+
+    async function confirmAdjust() {
+        const h = state.adjustHolding;
+        if (!h) return;
+
+        const price = readNumber('adjPrice');
+        const inputShares = readNumber('adjShares');
+        if (price === null || price <= 0) { toast('请输入有效的成交价'); return; }
+        if (inputShares === null || inputShares <= 0) { toast('请输入有效的股数'); return; }
+
+        const isAdd = state.adjustMode === 'add';
+        const delta = isAdd ? inputShares : -inputShares;
+        const oldShares = Number(h.shares || 0);
+        if (oldShares + delta < 0) { toast('减仓股数超过当前持仓'); return; }
+
+        const action = isAdd ? '加仓' : '减仓';
+        try {
+            const result = await api('/api/holdings/' + h.id + '/adjust', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({ price: price, shares: delta }),
+            });
+            if (result && result.closed) {
+                toast(action + '完成，持仓已清仓删除');
+            } else {
+                toast(action + '完成');
+            }
+            closeAdjustModal();
+            await loadHoldings();
+        } catch (error) {
+            toast(action + '失败：' + error.message);
         }
     }
 })();
