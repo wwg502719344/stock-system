@@ -2021,3 +2021,66 @@ button {
         grid-template-columns: minmax(0, 1fr);
     }
 }
+
+/* ============ 收益曲线 ============ */
+.profit-card {
+    grid-column: span 2;
+    margin-top: 16px;
+}
+
+.profit-summary {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    padding: 12px 16px;
+    margin-bottom: 12px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.026);
+    border: 1px solid var(--border-soft);
+    flex-wrap: wrap;
+}
+
+.profit-summary .ps-item {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.profit-summary .ps-label {
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.profit-summary .ps-value {
+    font-size: 16px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.profit-summary .ps-period {
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.profit-chart {
+    width: 100%;
+    height: 360px;
+    position: relative;
+}
+
+.profit-placeholder {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: var(--muted);
+    font-size: 13px;
+    letter-spacing: 0.5px;
+}
+
+@media (max-width: 960px) {
+    .profit-card {
+        grid-column: auto;
+    }
+}

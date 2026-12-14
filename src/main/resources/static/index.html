@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
@@ -261,6 +261,24 @@
         </section>
     </div>
 
+    <section class="calc-card profit-card" id="profitCard">
+        <div class="calc-head calc-head-row">
+            <div>
+                <h3 id="profitCardTitle">持仓收益曲线</h3>
+                <p id="profitCardDesc">请先在左侧选择一只已持有的股票，查看建仓以来的收益走势。</p>
+            </div>
+            <div class="mode-tabs" id="profitModeTabs">
+                <button data-profit-mode="pct" class="active">收益率</button>
+                <button data-profit-mode="amount">盈亏金额</button>
+                <button data-profit-mode="asset">总资产</button>
+            </div>
+        </div>
+        <div class="profit-summary" id="profitSummary" hidden></div>
+        <div class="profit-chart" id="profitChart">
+            <div class="profit-placeholder">选择持仓股票后展示收益曲线</div>
+        </div>
+    </section>
+
     <div class="risk-note">
         纪律提醒：所有计算仅作为仓位与止损的参考，不构成投资建议。止损触发后应无条件执行，严禁摊亏、装死或报复性交易；连续亏损时先停止交易，复盘后再回到市场。
     </div>
@@ -343,6 +361,6 @@
 </div>
 
 <script src="/vendor/echarts.min.js"></script>
-<script src="/app.js?v=20261211c"></script>
+<script src="/app.js?v=20261214b"></script>
 </body>
 </html>

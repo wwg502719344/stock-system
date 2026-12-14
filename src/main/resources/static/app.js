@@ -34,6 +34,11 @@
         // 加仓/减仓调整
         adjustMode: 'add', // 'add' | 'reduce'
         adjustHolding: null,
+        // 收益曲线
+        profitChart: null,
+        profitMode: 'pct',
+        profitData: null,
+        profitHoldingId: null,
     };
 
     const $ = (id) => document.getElementById(id);
@@ -144,6 +149,9 @@
         window.addEventListener('resize', () => {
             if (state.chart) {
                 state.chart.resize();
+            }
+            if (state.profitChart) {
+                state.profitChart.resize();
             }
         });
 
@@ -786,9 +794,17 @@
         }
         if (onRisk) {
             calculateAll();
+            // 如果有持仓但还没选股票，自动选第一个
+            if (!state.current && state.holdings && state.holdings.length) {
+                state.current = state.holdings[0].symbol;
+            }
             if (state.current) {
                 linkRiskStock(state.current);
             }
+            // 确保收益曲线在视图可见后 resize
+            requestAnimationFrame(() => {
+                if (state.profitChart) state.profitChart.resize();
+            });
         }
     }
 
@@ -800,6 +816,21 @@
             'riskCapital', 'riskRisk',
         ].forEach((id) => $(id).addEventListener('input', calculateAll));
         $('riskStopMode').addEventListener('change', calculateAll);
+
+        // 收益曲线模式切换
+        $('profitModeTabs').addEventListener('click', (event) => {
+            const btn = event.target.closest('button[data-profit-mode]');
+            if (!btn) return;
+            state.profitMode = btn.dataset.profitMode;
+            [...$('profitModeTabs').children].forEach((item) => {
+                item.classList.toggle('active', item === btn);
+            });
+            if (state.profitData) {
+                drawProfitChart(state.profitData);
+                renderProfitSummary(state.profitData);
+            }
+        });
+
         calculateAll();
     }
 
@@ -864,14 +895,18 @@
                 $('holdCost').value = holding.cost || 10;
                 $('holdNow').value = quote.price || 0;
                 $('holdShares').value = holding.shares || 100;
+                // 加载收益曲线
+                loadProfitCurve(holding.id);
             } else {
                 $('holdNow').value = quote.price || 0;
+                clearProfitChart();
             }
             calcHolding();
         }).catch((error) => {
             state.riskStock = null;
             selected.textContent = '加载失败，请重试';
             toast(error.message);
+            clearProfitChart();
         });
     }
 
@@ -1360,6 +1395,12 @@
             state.holdingMap = new Map(list.map((h) => [h.id, h]));
             renderHoldings();
             refreshHoldingQuotes();
+            // 自动联动：如果当前在 risk 视图且未选股票，选第一个持仓
+            if (state.view === 'risk' && !state.current && list.length) {
+                const first = list[0];
+                state.current = first.symbol;
+                linkRiskStock(first.symbol);
+            }
         } catch (error) {
             renderHoldingEmpty('持仓加载失败：' + error.message);
         }
@@ -2029,5 +2070,263 @@
         } catch (error) {
             toast(action + '失败：' + error.message);
         }
+    }
+
+    // ==================== 收益曲线 ====================
+
+    async function loadProfitCurve(holdingId) {
+        state.profitHoldingId = holdingId;
+        $('profitSummary').hidden = true;
+        try {
+            const data = await api('/api/holdings/' + holdingId + '/profit-curve');
+            state.profitData = data;
+            // 更新卡片标题
+            const holding = (state.holdings || []).find((h) => h.id === holdingId);
+            const name = holding && holding.quote ? holding.quote.name : (holding ? holding.symbol.toUpperCase() : '');
+            $('profitCardTitle').textContent = name ? name + ' · 收益曲线' : '持仓收益曲线';
+            $('profitCardDesc').textContent = '建仓价 ' + fmtNum(data.cost) + ' × ' + data.shares.toLocaleString() + ' 股 · 建仓日期 ' + (data.createdAt || '').substring(0, 10);
+            drawProfitChart(data);
+            renderProfitSummary(data);
+        } catch (error) {
+            clearProfitChart();
+            toast('收益曲线加载失败：' + error.message);
+        }
+    }
+
+    function clearProfitChart() {
+        state.profitData = null;
+        state.profitHoldingId = null;
+        $('profitCardTitle').textContent = '持仓收益曲线';
+        $('profitCardDesc').textContent = '请先在左侧选择一只已持有的股票，查看建仓以来的收益走势。';
+        $('profitSummary').hidden = true;
+        if (state.profitChart) {
+            state.profitChart.dispose();
+            state.profitChart = null;
+        }
+        const box = $('profitChart');
+        box.innerHTML = '<div class="profit-placeholder">选择持仓股票后展示收益曲线</div>';
+    }
+
+    function ensureProfitChart() {
+        if (!state.profitChart) {
+            const box = $('profitChart');
+            // 先清空占位符再 init，确保容器有尺寸（visible + 无子元素干扰）
+            box.innerHTML = '';
+            state.profitChart = echarts.init(box);
+        }
+        return state.profitChart;
+    }
+
+    function drawProfitChart(data) {
+        if (!data || !data.dates || !data.dates.length) {
+            clearProfitChart();
+            return;
+        }
+
+        const mode = state.profitMode; // 'pct' | 'amount' | 'asset'
+        const dates = data.dates.map((d) => d.substring(5)); // MM-DD
+        let stockData, indexData, yAxisFormatter, tooltipUnit;
+
+        if (mode === 'pct') {
+            stockData = data.pnlPcts;
+            indexData = data.indexPcts;
+            yAxisFormatter = (v) => v.toFixed(1) + '%';
+            tooltipUnit = '%';
+        } else if (mode === 'amount') {
+            stockData = data.pnlAmounts;
+            indexData = null; // 指数没有金额对比
+            yAxisFormatter = (v) => money(v);
+            tooltipUnit = '元';
+        } else {
+            stockData = data.totalAssets;
+            indexData = null;
+            yAxisFormatter = (v) => money(v);
+            tooltipUnit = '元';
+        }
+
+        const stockColor = '#ef4b5b';
+        const indexColor = '#4aa3ff';
+        const hasMultiple = stockData.length >= 2;
+
+        const series = [
+            {
+                name: mode === 'pct' ? '个股收益率' : (mode === 'amount' ? '盈亏金额' : '总资产'),
+                type: 'line',
+                data: stockData,
+                symbol: hasMultiple ? 'none' : 'circle',
+                symbolSize: 8,
+                smooth: hasMultiple,
+                lineStyle: {width: 2, color: stockColor},
+                itemStyle: {color: stockColor},
+                areaStyle: hasMultiple ? {
+                    color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                        {offset: 0, color: 'rgba(239, 75, 91, 0.35)'},
+                        {offset: 1, color: 'rgba(239, 75, 91, 0.02)'},
+                    ]),
+                } : undefined,
+            },
+        ];
+
+        if (mode === 'pct' && indexData) {
+            series.push({
+                name: '上证指数',
+                type: 'line',
+                data: indexData,
+                symbol: 'none',
+                smooth: hasMultiple,
+                lineStyle: {width: 1.8, color: indexColor, type: 'dashed'},
+                itemStyle: {color: indexColor},
+            });
+        }
+
+        const option = {
+            animation: false,
+            backgroundColor: 'transparent',
+            textStyle: {color: '#8b98a9', fontSize: 11},
+            tooltip: {
+                trigger: 'axis',
+                backgroundColor: 'rgba(15, 21, 30, 0.96)',
+                borderColor: '#263244',
+                textStyle: {color: '#dbe4f0', fontSize: 12},
+                formatter: (params) => {
+                    const idx = params[0].dataIndex;
+                    const date = data.dates[idx];
+                    let html = '<div style="font-weight:600;margin-bottom:4px">' + date + '</div>';
+                    params.forEach((p) => {
+                        let val;
+                        if (mode === 'pct') {
+                            val = p.data != null ? p.data.toFixed(2) + '%' : '--';
+                        } else {
+                            val = p.data != null ? money(p.data) : '--';
+                        }
+                        const color = p.seriesName === '上证指数' ? indexColor : stockColor;
+                        html += '<div style="display:flex;justify-content:space-between;gap:16px">'
+                            + '<span>' + p.marker + ' ' + p.seriesName + '</span>'
+                            + '<b style="color:' + color + '">' + val + '</b>'
+                            + '</div>';
+                    });
+                    return html;
+                },
+            },
+            legend: mode === 'pct'
+                ? {
+                    data: ['个股收益率', '上证指数'],
+                    top: 0,
+                    right: 0,
+                    textStyle: {color: '#8b98a9', fontSize: 11},
+                }
+                : undefined,
+            grid: {left: 60, right: 20, top: mode === 'pct' ? 36 : 18, bottom: 30},
+            xAxis: {
+                type: 'category',
+                data: dates,
+                boundaryGap: false,
+                axisLine: {lineStyle: {color: '#263244'}},
+                axisTick: {show: false},
+                axisLabel: {
+                    color: '#7d8b9e',
+                    interval: Math.max(1, Math.floor(dates.length / 8)),
+                },
+                splitLine: {show: false},
+            },
+            yAxis: {
+                scale: true,
+                splitLine: {lineStyle: {color: '#1a2432'}},
+                axisLabel: {color: '#7d8b9e', formatter: yAxisFormatter},
+                // 单点或平点时给一点上下空间，避免曲线压扁
+                min: (value) => {
+                    if (value.max === value.min) {
+                        return value.min - Math.max(Math.abs(value.min) * 0.1, 1);
+                    }
+                    return Math.min(value.min, value.max > 0 ? 0 : value.min);
+                },
+                max: (value) => {
+                    if (value.max === value.min) {
+                        return value.max + Math.max(Math.abs(value.max) * 0.1, 1);
+                    }
+                    return Math.max(value.max, value.min < 0 ? 0 : value.max);
+                },
+            },
+            series: series,
+        };
+
+        // 总资产模式下，加一条成本基准线
+        if (mode === 'asset') {
+            option.series[0].markLine = {
+                silent: true,
+                symbol: 'none',
+                label: {
+                    formatter: '成本 ' + money(data.costAmount),
+                    color: '#7d8b9e',
+                    position: 'insideEndTop',
+                },
+                lineStyle: {color: '#5c6b80', type: 'dashed', width: 1},
+                data: [{yAxis: data.costAmount}],
+            };
+        } else if (mode === 'pct' || mode === 'amount') {
+            // 收益率 / 盈亏金额模式下，加一条 0 基准线
+            option.series[0].markLine = {
+                silent: true,
+                symbol: 'none',
+                lineStyle: {color: '#5c6b80', type: 'dashed', width: 1},
+                data: [{yAxis: 0}],
+            };
+        }
+
+        // 确保 echarts 实例存在（内部会清空占位符），再设置选项
+        const chart = ensureProfitChart();
+        // 先 setOption 再 resize（某些浏览器 resize 必须在 option 之后）
+        chart.setOption(option, true);
+        requestAnimationFrame(() => {
+            chart.resize();
+            // 第二次 resize 确保在 layout 之后
+            setTimeout(() => chart.resize(), 50);
+        });
+    }
+
+    function renderProfitSummary(data) {
+        if (!data || !data.dates || !data.dates.length) {
+            $('profitSummary').hidden = true;
+            return;
+        }
+
+        const mode = state.profitMode;
+        const lastIdx = data.pnlPcts.length - 1;
+        const pnlPct = data.pnlPcts[lastIdx];
+        const pnlAmount = data.pnlAmounts[lastIdx];
+        const totalAsset = data.totalAssets[lastIdx];
+        const indexPct = data.indexPcts[lastIdx];
+
+        const trendClass = pnlAmount >= 0 ? 'up' : 'down';
+        const period = data.createdAt ? data.createdAt.substring(0, 10) + ' 起' : '';
+
+        // 计算跑赢指数多少（仅收益率模式有意义）
+        let beatIndexHtml = '';
+        if (mode === 'pct' && indexPct != null) {
+            const beat = pnlPct - indexPct;
+            const beatClass = beat >= 0 ? 'up' : 'down';
+            beatIndexHtml = '<div class="ps-item">'
+                + '<span class="ps-label">跑赢指数</span>'
+                + '<span class="ps-value ' + beatClass + '">' + (beat >= 0 ? '+' : '') + beat.toFixed(2) + '%</span>'
+                + '</div>';
+        }
+
+        $('profitSummary').innerHTML = `
+            <div class="ps-item">
+                <span class="ps-label">总收益率</span>
+                <span class="ps-value ${trendClass}">${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}%</span>
+            </div>
+            <div class="ps-item">
+                <span class="ps-label">盈亏金额</span>
+                <span class="ps-value ${trendClass}">${pnlAmount >= 0 ? '+' : ''}${money(pnlAmount)}</span>
+            </div>
+            <div class="ps-item">
+                <span class="ps-label">当前市值</span>
+                <span class="ps-value">${money(totalAsset)}</span>
+            </div>
+            ${beatIndexHtml}
+            <div class="ps-period">${period} · 共 ${data.dates.length} 个交易日</div>
+        `;
+        $('profitSummary').hidden = false;
     }
 })();
