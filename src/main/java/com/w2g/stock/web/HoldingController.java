@@ -1,7 +1,9 @@
 package com.w2g.stock.web;
 
+import com.w2g.stock.domain.AdjustmentLog;
 import com.w2g.stock.domain.DailyKline;
 import com.w2g.stock.domain.Holding;
+import com.w2g.stock.repository.AdjustmentLogRepository;
 import com.w2g.stock.repository.DailyKlineRepository;
 import com.w2g.stock.repository.HoldingRepository;
 import com.w2g.stock.service.HoldingService;
@@ -29,13 +31,16 @@ public class HoldingController {
     private final HoldingService holdingService;
     private final HoldingRepository holdingRepository;
     private final DailyKlineRepository dailyKlineRepository;
+    private final AdjustmentLogRepository adjustmentLogRepository;
 
     public HoldingController(HoldingService holdingService,
                              HoldingRepository holdingRepository,
-                             DailyKlineRepository dailyKlineRepository) {
+                             DailyKlineRepository dailyKlineRepository,
+                             AdjustmentLogRepository adjustmentLogRepository) {
         this.holdingService = holdingService;
         this.holdingRepository = holdingRepository;
         this.dailyKlineRepository = dailyKlineRepository;
+        this.adjustmentLogRepository = adjustmentLogRepository;
     }
 
     @GetMapping
@@ -171,6 +176,53 @@ public class HoldingController {
         result.put("pnlAmounts", pnlAmounts);
         result.put("totalAssets", totalAssets);
         result.put("indexPcts", indexPcts);
+        return result;
+    }
+
+    /**
+     * 持仓交易流水（建仓 / 加仓 / 减仓历史）
+     */
+    @GetMapping("/{id}/adjustments")
+    public List<Map<String, Object>> adjustments(@PathVariable Long id) {
+        Holding holding = holdingRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Holding not found: " + id));
+
+        List<AdjustmentLog> logs = adjustmentLogRepository.findByHoldingIdOrderByTradeAtAsc(id);
+
+        // 累计持仓股数，用于计算每笔后的持仓位置
+        long cumulativeShares = 0;
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (AdjustmentLog log : logs) {
+            cumulativeShares += log.getShares();
+            Map<String, Object> row = new HashMap<>();
+            row.put("id", log.getId());
+            row.put("tradeType", log.getTradeType()); // open / add / reduce
+            row.put("tradeAt", log.getTradeAt().toString());
+            row.put("price", log.getPrice());
+            row.put("shares", log.getShares());
+            row.put("amount", log.getAmount());
+            row.put("cumulativeShares", cumulativeShares);
+            // 该笔买入后的加权成本（后续加仓时会重新加权）
+            row.put("weightedCost", cumulativeShares > 0
+                    ? holding.getCost().doubleValue() // 当前最终成本（作为参考）
+                    : 0);
+            result.add(row);
+        }
+
+        // 如果没有任何流水（旧持仓没有记录），补一个虚拟 open 记录
+        if (result.isEmpty()) {
+            Map<String, Object> row = new HashMap<>();
+            row.put("id", 0);
+            row.put("tradeType", "open");
+            row.put("tradeAt", holding.getCreatedAt().toString());
+            row.put("price", holding.getCost());
+            row.put("shares", holding.getShares());
+            row.put("amount", holding.getCost().multiply(BigDecimal.valueOf(holding.getShares())));
+            row.put("cumulativeShares", holding.getShares());
+            row.put("weightedCost", holding.getCost().doubleValue());
+            result.add(row);
+        }
+
         return result;
     }
 

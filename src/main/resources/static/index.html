@@ -261,6 +261,42 @@
         </section>
     </div>
 
+    <section class="calc-card adjust-card" id="adjustCard">
+        <div class="calc-head calc-head-row">
+            <div>
+                <h3 id="adjustCardTitle">加仓记录 · 止损建议</h3>
+                <p id="adjustCardDesc">展示每笔建仓/加仓/减仓历史，并根据单笔风险硬上限给出止损建议价。</p>
+            </div>
+            <div class="adjust-risk-setting">
+                <label for="adjustTotalCapital">总资金</label>
+                <input id="adjustTotalCapital" type="number" min="0" step="1" value="0">
+                <label for="adjustRiskPct">单笔风险</label>
+                <input id="adjustRiskPct" type="number" min="0.1" max="20" step="0.1" value="1.0">
+                <span>%</span>
+            </div>
+        </div>
+        <div class="adjust-table-wrap">
+            <table class="adjust-table" id="adjustTable">
+                <thead>
+                    <tr>
+                        <th style="width:14%;">日期</th>
+                        <th style="width:10%;">类型</th>
+                        <th style="width:10%;">成交价</th>
+                        <th style="width:10%;">股数</th>
+                        <th style="width:12%;">金额</th>
+                        <th style="width:10%;">累计持仓</th>
+                        <th style="width:14%;">建议止损价</th>
+                        <th style="width:10%;">止损金额</th>
+                        <th style="width:10%;">止损%</th>
+                    </tr>
+                </thead>
+                <tbody id="adjustTableBody">
+                    <tr class="adjust-empty"><td colspan="9">选择持仓股票后展示交易流水</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
     <section class="calc-card profit-card" id="profitCard">
         <div class="calc-head calc-head-row">
             <div>
@@ -361,6 +397,6 @@
 </div>
 
 <script src="/vendor/echarts.min.js"></script>
-<script src="/app.js?v=20261214b"></script>
+<script src="/app.js?v=20261214f"></script>
 </body>
 </html>

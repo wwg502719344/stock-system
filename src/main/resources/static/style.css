@@ -2022,6 +2022,117 @@ button {
     }
 }
 
+/* ============ 加仓记录 ============ */
+.adjust-card {
+    grid-column: span 2;
+    margin-top: 16px;
+}
+
+.adjust-risk-setting {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.adjust-risk-setting label {
+    color: var(--muted);
+}
+
+.adjust-risk-setting input {
+    width: 72px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border-soft);
+    background: var(--panel-bg);
+    color: var(--text-1);
+    font-size: 12px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
+.adjust-risk-setting input:focus {
+    outline: none;
+    border-color: var(--accent);
+}
+
+.adjust-risk-setting span {
+    color: var(--muted);
+}
+
+.adjust-table-wrap {
+    overflow-x: auto;
+    border-radius: 10px;
+    border: 1px solid var(--border-soft);
+}
+
+.adjust-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    table-layout: fixed;
+}
+
+.adjust-table thead th {
+    position: sticky;
+    top: 0;
+    padding: 10px 10px;
+    text-align: left;
+    color: var(--muted);
+    font-weight: 600;
+    background: rgba(255, 255, 255, 0.03);
+    border-bottom: 1px solid var(--border-soft);
+    font-size: 11px;
+}
+
+.adjust-table tbody td {
+    padding: 10px 10px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+    color: var(--text-1);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.adjust-table tbody tr:hover td {
+    background: rgba(255, 255, 255, 0.025);
+}
+
+.adjust-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.adjust-table .adjust-empty td {
+    text-align: center;
+    color: var(--muted);
+    padding: 28px;
+}
+
+.adjust-table .type-tag {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.adjust-table .type-open {
+    background: rgba(74, 163, 255, 0.15);
+    color: #4aa3ff;
+}
+
+.adjust-table .type-add {
+    background: rgba(239, 75, 91, 0.15);
+    color: #ef4b5b;
+}
+
+.adjust-table .type-reduce {
+    background: rgba(105, 187, 114, 0.15);
+    color: #69bb72;
+}
+
 /* ============ 收益曲线 ============ */
 .profit-card {
     grid-column: span 2;

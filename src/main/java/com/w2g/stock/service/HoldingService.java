@@ -1,21 +1,27 @@
 package com.w2g.stock.service;
 
+import com.w2g.stock.domain.AdjustmentLog;
 import com.w2g.stock.domain.Holding;
+import com.w2g.stock.repository.AdjustmentLogRepository;
 import com.w2g.stock.repository.HoldingRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDateTime;
 import java.util.List;
 
 @Service
 public class HoldingService {
 
     private final HoldingRepository holdingRepository;
+    private final AdjustmentLogRepository adjustmentLogRepository;
 
-    public HoldingService(HoldingRepository holdingRepository) {
+    public HoldingService(HoldingRepository holdingRepository,
+                          AdjustmentLogRepository adjustmentLogRepository) {
         this.holdingRepository = holdingRepository;
+        this.adjustmentLogRepository = adjustmentLogRepository;
     }
 
     public List<Holding> list() {
@@ -30,7 +36,11 @@ public class HoldingService {
         holding.setShares(shares);
         holding.setStopMode(stopMode);
         holding.setStopValue(stopValue);
-        return holdingRepository.save(holding);
+        holding = holdingRepository.save(holding);
+
+        // 记录首次建仓流水
+        saveLog(holding.getId(), "open", cost, shares);
+        return holding;
     }
 
     @Transactional
@@ -46,6 +56,8 @@ public class HoldingService {
 
     @Transactional
     public void delete(Long id) {
+        // 级联删除流水
+        adjustmentLogRepository.deleteAll(adjustmentLogRepository.findByHoldingIdOrderByTradeAtAsc(id));
         holdingRepository.deleteById(id);
     }
 
@@ -59,11 +71,6 @@ public class HoldingService {
      *     · 盈利卖出（price > cost）：成本被摊薄，剩余持仓成本降低
      *     · 亏损卖出（price < cost）：亏损摊到剩余持仓，成本升高
      * </pre>
-     *
-     * @param id          持仓 ID
-     * @param price       本次成交价
-     * @param deltaShares 调整股数：正数加仓、负数减仓
-     * @return 更新后的 Holding；若减至 0 则返回 null（持仓已删除）
      */
     @Transactional
     public Holding adjust(Long id, BigDecimal price, long deltaShares) {
@@ -78,7 +85,14 @@ public class HoldingService {
         if (newShares < 0) {
             throw new IllegalArgumentException("减仓股数超过当前持仓（当前 " + oldShares + " 股）");
         }
+
+        String tradeType = deltaShares > 0 ? "add" : "reduce";
+        long signedShares = deltaShares; // 正数加仓、负数减仓
+
         if (newShares == 0) {
+            // 清仓：记录最后一笔后删除持仓
+            saveLog(id, tradeType, price, signedShares);
+            adjustmentLogRepository.deleteAll(adjustmentLogRepository.findByHoldingIdOrderByTradeAtAsc(id));
             holdingRepository.delete(holding);
             return null;
         }
@@ -90,6 +104,21 @@ public class HoldingService {
 
         holding.setCost(newCost);
         holding.setShares(newShares);
-        return holdingRepository.save(holding);
+        holding = holdingRepository.save(holding);
+
+        // 记录本次调整流水
+        saveLog(id, tradeType, price, signedShares);
+        return holding;
+    }
+
+    private void saveLog(Long holdingId, String tradeType, BigDecimal price, long signedShares) {
+        AdjustmentLog log = new AdjustmentLog();
+        log.setHoldingId(holdingId);
+        log.setTradeType(tradeType);
+        log.setPrice(price);
+        log.setShares(signedShares);
+        log.setAmount(price.multiply(BigDecimal.valueOf(signedShares)));
+        log.setTradeAt(LocalDateTime.now());
+        adjustmentLogRepository.save(log);
     }
 }

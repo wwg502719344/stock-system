@@ -39,6 +39,10 @@
         profitMode: 'pct',
         profitData: null,
         profitHoldingId: null,
+        // 加仓记录
+        adjustLog: null,
+        adjustRiskPct: 1.0,
+        totalCapital: 0,
     };
 
     const $ = (id) => document.getElementById(id);
@@ -831,6 +835,20 @@
             }
         });
 
+        // 加仓记录 · 单笔风险比例 / 总资金变化时重算止损建议价
+        $('adjustRiskPct').addEventListener('input', () => {
+            state.adjustRiskPct = parseFloat($('adjustRiskPct').value) || 1.0;
+            if (state.adjustLog) {
+                renderAdjustTable(state.adjustLog);
+            }
+        });
+        $('adjustTotalCapital').addEventListener('input', () => {
+            state.totalCapital = parseFloat($('adjustTotalCapital').value) || 0;
+            if (state.adjustLog) {
+                renderAdjustTable(state.adjustLog);
+            }
+        });
+
         calculateAll();
     }
 
@@ -897,9 +915,12 @@
                 $('holdShares').value = holding.shares || 100;
                 // 加载收益曲线
                 loadProfitCurve(holding.id);
+                // 加载加仓记录
+                loadAdjustments(holding.id);
             } else {
                 $('holdNow').value = quote.price || 0;
                 clearProfitChart();
+                clearAdjustTable();
             }
             calcHolding();
         }).catch((error) => {
@@ -907,6 +928,7 @@
             selected.textContent = '加载失败，请重试';
             toast(error.message);
             clearProfitChart();
+            clearAdjustTable();
         });
     }
 
@@ -2225,7 +2247,8 @@
                 axisTick: {show: false},
                 axisLabel: {
                     color: '#7d8b9e',
-                    interval: Math.max(1, Math.floor(dates.length / 8)),
+                    // 锚点（第一个 category）不显示日期标签
+                    formatter: (value, index) => (index === 0 ? '' : value),
                 },
                 splitLine: {show: false},
             },
@@ -2328,5 +2351,115 @@
             <div class="ps-period">${period} · 共 ${data.dates.length} 个交易日</div>
         `;
         $('profitSummary').hidden = false;
+    }
+
+    // ==================== 加仓记录 ====================
+
+    async function loadAdjustments(holdingId) {
+        try {
+            const data = await api('/api/holdings/' + holdingId + '/adjustments');
+            state.adjustLog = data;
+
+            // 自动计算总资金 = 所有持仓当前市值之和（用 quote.price × shares）
+            // 如果已经有用户手动输入的非零值，就不覆盖
+            if (!state.totalCapital || $('adjustTotalCapital').value === '0') {
+                let totalMv = 0;
+                (state.holdings || []).forEach((h) => {
+                    const price = h.quote ? (h.quote.price || 0) : Number(h.cost || 0);
+                    totalMv += price * (h.shares || 0);
+                });
+                const rounded = Math.round(totalMv);
+                state.totalCapital = rounded;
+                $('adjustTotalCapital').value = rounded;
+            }
+
+            // 更新标题
+            const holding = (state.holdings || []).find((h) => h.id === holdingId);
+            const name = holding && holding.quote ? holding.quote.name : (holding ? holding.symbol.toUpperCase() : '');
+            $('adjustCardTitle').textContent = (name ? name + ' · ' : '') + '加仓记录 · 止损建议';
+            renderAdjustTable(data);
+        } catch (error) {
+            clearAdjustTable();
+            toast('交易流水加载失败：' + error.message);
+        }
+    }
+
+    function clearAdjustTable() {
+        state.adjustLog = null;
+        $('adjustTableBody').innerHTML = '<tr class="adjust-empty"><td colspan="9">选择持仓股票后展示交易流水</td></tr>';
+    }
+
+    function renderAdjustTable(logs) {
+        const tbody = $('adjustTableBody');
+        const riskPct = (state.adjustRiskPct || 1.0) / 100; // 0.01
+        const totalCapital = state.totalCapital || 0;
+        // 单笔最大风险金额 = 总资金 × 单笔风险%
+        const riskBudget = totalCapital * riskPct;
+        let html = '';
+        let totalCost = 0;
+        let totalShares = 0;
+
+        logs.forEach((row, i) => {
+            const tradeType = row.tradeType; // open / add / reduce
+            const price = Number(row.price);
+            const shares = Number(row.shares);
+            const amount = Number(row.amount);
+            const dateStr = row.tradeAt.substring(0, 16).replace('T', ' ');
+
+            // 累计
+            totalShares += shares;
+            if (shares > 0) {
+                totalCost += amount; // 买入
+            } else {
+                totalCost -= amount; // 卖出（amount 是负数，减负数 = 加）
+            }
+            const avgCost = totalShares > 0 ? totalCost / totalShares : price;
+
+            // === 止损建议价（基于总资金单笔风险硬上限）===
+            // 单笔最大风险金额 = 总资金 × 单笔风险%（固定）
+            // 止损价 = 成交价 - (单笔最大风险金额 / 该笔股数)
+            const isBuy = shares > 0;
+            const stopPrice = isBuy && totalCapital > 0 && riskBudget > 0
+                ? Math.max(price - riskBudget / Math.abs(shares), 0.01)
+                : null;
+            // 止损金额 = 单笔最大风险金额（固定，不管哪笔）
+            const stopLossAmount = isBuy && riskBudget > 0 ? riskBudget : null;
+            // 止损% = (成交价 - 止损价) / 成交价
+            const stopLossPct = stopPrice != null
+                ? (price - stopPrice) / price * 100
+                : null;
+
+            // 类型 tag
+            const typeLabel = tradeType === 'open' ? '建仓'
+                : tradeType === 'add' ? '加仓'
+                : tradeType === 'reduce' ? '减仓' : tradeType;
+            const typeClass = 'type-' + tradeType;
+
+            const cellStopPrice = stopPrice != null
+                ? `<span class="up">¥${stopPrice.toFixed(2)}</span>`
+                : '<span style="color:#5c6b80">—</span>';
+            const cellStopAmount = stopLossAmount != null
+                ? `<span class="up">¥${money(stopLossAmount)}</span>`
+                : '<span style="color:#5c6b80">—</span>';
+            const cellStopPct = stopLossPct != null
+                ? `<span class="up">-${stopLossPct.toFixed(1)}%</span>`
+                : '<span style="color:#5c6b80">—</span>';
+
+            html += `
+                <tr>
+                    <td>${dateStr}</td>
+                    <td><span class="type-tag ${typeClass}">${typeLabel}</span></td>
+                    <td>¥${price.toFixed(2)}</td>
+                    <td style="color:${shares > 0 ? '#ef4b5b' : '#69bb72'}">${shares > 0 ? '+' : ''}${shares.toLocaleString()}</td>
+                    <td style="color:${amount >= 0 ? '#dbe4f0' : '#69bb72'}">${amount >= 0 ? '¥' : '-¥'}${money(Math.abs(amount))}</td>
+                    <td>${totalShares.toLocaleString()}</td>
+                    <td>${cellStopPrice}</td>
+                    <td>${cellStopAmount}</td>
+                    <td>${cellStopPct}</td>
+                </tr>
+            `;
+        });
+
+        tbody.innerHTML = html;
     }
 })();
