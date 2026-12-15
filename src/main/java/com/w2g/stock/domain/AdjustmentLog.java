@@ -45,6 +45,26 @@ public class AdjustmentLog {
     @Column(name = "trade_at", nullable = false)
     private LocalDateTime tradeAt;
 
+    // ====== 两种独立止损配置 ======
+    // 每笔记录可以同时配置两种止损方式，各自独立的比例和止损股数
+    // capitalStopShares + pctStopShares 不能超过 |shares|（该笔总股数）
+
+    /** 总资金风险比例（%），上限 2% */
+    @Column(name = "capital_stop_pct", precision = 6, scale = 2)
+    private BigDecimal capitalStopPct = new BigDecimal("1.00");
+
+    /** 按资金止损的股数（0 表示不启用该方式） */
+    @Column(name = "capital_stop_shares")
+    private Long capitalStopShares = 0L;
+
+    /** 该笔价格止损百分比（%） */
+    @Column(name = "pct_stop_pct", precision = 6, scale = 2)
+    private BigDecimal pctStopPct = new BigDecimal("5.00");
+
+    /** 按价格百分比止损的股数（0 表示不启用该方式） */
+    @Column(name = "pct_stop_shares")
+    private Long pctStopShares = 0L;
+
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
 
@@ -65,4 +85,16 @@ public class AdjustmentLog {
 
     public LocalDateTime getTradeAt() { return tradeAt; }
     public void setTradeAt(LocalDateTime tradeAt) { this.tradeAt = tradeAt; }
+
+    public BigDecimal getCapitalStopPct() { return capitalStopPct; }
+    public void setCapitalStopPct(BigDecimal v) { this.capitalStopPct = v; }
+
+    public Long getCapitalStopShares() { return capitalStopShares; }
+    public void setCapitalStopShares(Long v) { this.capitalStopShares = v; }
+
+    public BigDecimal getPctStopPct() { return pctStopPct; }
+    public void setPctStopPct(BigDecimal v) { this.pctStopPct = v; }
+
+    public Long getPctStopShares() { return pctStopShares; }
+    public void setPctStopShares(Long v) { this.pctStopShares = v; }
 }

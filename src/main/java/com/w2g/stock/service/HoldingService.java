@@ -119,6 +119,13 @@ public class HoldingService {
         log.setShares(signedShares);
         log.setAmount(price.multiply(BigDecimal.valueOf(signedShares)));
         log.setTradeAt(LocalDateTime.now());
+        // 默认：买入时全用资金止损（1%），卖出（减仓）不设止损
+        if (signedShares > 0) {
+            log.setCapitalStopPct(new BigDecimal("1.00"));
+            log.setCapitalStopShares(signedShares);
+            log.setPctStopPct(new BigDecimal("5.00"));
+            log.setPctStopShares(0L);
+        }
         adjustmentLogRepository.save(log);
     }
 }

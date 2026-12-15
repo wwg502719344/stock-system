@@ -1,4 +1,4 @@
-(() => {
+﻿(() => {
     'use strict';
 
     const UP = '#ef4b5b';
@@ -2177,7 +2177,7 @@
                 data: stockData,
                 symbol: hasMultiple ? 'none' : 'circle',
                 symbolSize: 8,
-                smooth: hasMultiple,
+                smooth: false,
                 lineStyle: {width: 2, color: stockColor},
                 itemStyle: {color: stockColor},
                 areaStyle: hasMultiple ? {
@@ -2195,7 +2195,7 @@
                 type: 'line',
                 data: indexData,
                 symbol: 'none',
-                smooth: hasMultiple,
+                smooth: false,
                 lineStyle: {width: 1.8, color: indexColor, type: 'dashed'},
                 itemStyle: {color: indexColor},
             });
@@ -2386,48 +2386,50 @@
 
     function clearAdjustTable() {
         state.adjustLog = null;
-        $('adjustTableBody').innerHTML = '<tr class="adjust-empty"><td colspan="9">选择持仓股票后展示交易流水</td></tr>';
+        $('adjustTableBody').innerHTML = '<tr class="adjust-empty"><td colspan="13">选择持仓股票后展示交易流水</td></tr>';
     }
 
     function renderAdjustTable(logs) {
         const tbody = $('adjustTableBody');
-        const riskPct = (state.adjustRiskPct || 1.0) / 100; // 0.01
         const totalCapital = state.totalCapital || 0;
-        // 单笔最大风险金额 = 总资金 × 单笔风险%
-        const riskBudget = totalCapital * riskPct;
         let html = '';
         let totalCost = 0;
         let totalShares = 0;
 
         logs.forEach((row, i) => {
-            const tradeType = row.tradeType; // open / add / reduce
+            const tradeType = row.tradeType;
             const price = Number(row.price);
             const shares = Number(row.shares);
             const amount = Number(row.amount);
             const dateStr = row.tradeAt.substring(0, 16).replace('T', ' ');
 
+            const capitalStopPct = Number(row.capitalStopPct || 1.0);
+            const capitalStopShares = Number(row.capitalStopShares || 0);
+            const pctStopPct = Number(row.pctStopPct || 5.0);
+            const pctStopShares = Number(row.pctStopShares || 0);
+
             // 累计
             totalShares += shares;
-            if (shares > 0) {
-                totalCost += amount; // 买入
-            } else {
-                totalCost -= amount; // 卖出（amount 是负数，减负数 = 加）
-            }
-            const avgCost = totalShares > 0 ? totalCost / totalShares : price;
+            if (shares > 0) { totalCost += amount; } else { totalCost -= amount; }
 
-            // === 止损建议价（基于总资金单笔风险硬上限）===
-            // 单笔最大风险金额 = 总资金 × 单笔风险%（固定）
-            // 止损价 = 成交价 - (单笔最大风险金额 / 该笔股数)
             const isBuy = shares > 0;
-            const stopPrice = isBuy && totalCapital > 0 && riskBudget > 0
-                ? Math.max(price - riskBudget / Math.abs(shares), 0.01)
-                : null;
-            // 止损金额 = 单笔最大风险金额（固定，不管哪笔）
-            const stopLossAmount = isBuy && riskBudget > 0 ? riskBudget : null;
-            // 止损% = (成交价 - 止损价) / 成交价
-            const stopLossPct = stopPrice != null
-                ? (price - stopPrice) / price * 100
-                : null;
+            const absShares = Math.abs(shares);
+
+            // ====== 总仓位止损计算 ======
+            let capStopPrice = null, capProfit = null;
+            if (isBuy && capitalStopShares > 0 && totalCapital > 0) {
+                const riskBudget = totalCapital * capitalStopPct / 100; // 全仓风险预算
+                const perShareRisk = riskBudget / absShares; // 每股承担的风险
+                capStopPrice = Math.max(price - perShareRisk, 0.01); // 不管止损多少股，止损价相同
+                capProfit = (capStopPrice - price) * capitalStopShares; // 按实际止损股数等比例缩放
+            }
+
+            // ====== 浮亏止损计算 ======
+            let pctStopPrice = null, pctProfit = null;
+            if (isBuy && pctStopShares > 0) {
+                pctStopPrice = Math.max(price * (1 - pctStopPct / 100), 0.01);
+                pctProfit = (pctStopPrice - price) * pctStopShares; // 可正可负
+            }
 
             // 类型 tag
             const typeLabel = tradeType === 'open' ? '建仓'
@@ -2435,14 +2437,35 @@
                 : tradeType === 'reduce' ? '减仓' : tradeType;
             const typeClass = 'type-' + tradeType;
 
-            const cellStopPrice = stopPrice != null
-                ? `<span class="up">¥${stopPrice.toFixed(2)}</span>`
+            // 收益颜色：正数红色(.up 赚)，负数绿色(.down 亏) —— A股风格
+            const profitCls = (v) => v != null ? (v >= 0 ? 'up' : 'down') : '';
+            const profitFmt = (v) => v != null
+                ? (v >= 0 ? '+' : '') + '¥' + money(Math.abs(v))
+                : null;
+
+            // 单元格渲染
+            const capPriceCell = capStopPrice != null
+                ? `<span class="up">¥${capStopPrice.toFixed(2)}</span><br><span class="adjust-sub">${capitalStopPct.toFixed(1)}%</span>`
                 : '<span style="color:#5c6b80">—</span>';
-            const cellStopAmount = stopLossAmount != null
-                ? `<span class="up">¥${money(stopLossAmount)}</span>`
+            const capAmountCell = capProfit != null
+                ? `<span class="${profitCls(capProfit)}">${profitFmt(capProfit)}</span>`
                 : '<span style="color:#5c6b80">—</span>';
-            const cellStopPct = stopLossPct != null
-                ? `<span class="up">-${stopLossPct.toFixed(1)}%</span>`
+            const capSharesCell = capitalStopShares > 0
+                ? `${capitalStopShares.toLocaleString()}`
+                : '<span style="color:#5c6b80">—</span>';
+
+            const pctPriceCell = pctStopPrice != null
+                ? `<span class="up">¥${pctStopPrice.toFixed(2)}</span><br><span class="adjust-sub">-${pctStopPct.toFixed(1)}%</span>`
+                : '<span style="color:#5c6b80">—</span>';
+            const pctAmountCell = pctProfit != null
+                ? `<span class="${profitCls(pctProfit)}">${profitFmt(pctProfit)}</span>`
+                : '<span style="color:#5c6b80">—</span>';
+            const pctSharesCell = pctStopShares > 0
+                ? `${pctStopShares.toLocaleString()}`
+                : '<span style="color:#5c6b80">—</span>';
+
+            const editCell = isBuy
+                ? `<a class="adjust-stop-edit" data-id="${row.id}" data-idx="${i}" title="点击编辑两种止损方式">编辑</a>`
                 : '<span style="color:#5c6b80">—</span>';
 
             html += `
@@ -2453,13 +2476,215 @@
                     <td style="color:${shares > 0 ? '#ef4b5b' : '#69bb72'}">${shares > 0 ? '+' : ''}${shares.toLocaleString()}</td>
                     <td style="color:${amount >= 0 ? '#dbe4f0' : '#69bb72'}">${amount >= 0 ? '¥' : '-¥'}${money(Math.abs(amount))}</td>
                     <td>${totalShares.toLocaleString()}</td>
-                    <td>${cellStopPrice}</td>
-                    <td>${cellStopAmount}</td>
-                    <td>${cellStopPct}</td>
+                    <td>${capPriceCell}</td>
+                    <td>${capAmountCell}</td>
+                    <td>${capSharesCell}</td>
+                    <td>${pctPriceCell}</td>
+                    <td>${pctAmountCell}</td>
+                    <td>${pctSharesCell}</td>
+                    <td>${editCell}</td>
                 </tr>
             `;
         });
 
         tbody.innerHTML = html;
+
+        // 绑定编辑点击事件
+        tbody.querySelectorAll('.adjust-stop-edit').forEach((el) => {
+            el.addEventListener('click', () => {
+                openStopEditor(Number(el.dataset.id), Number(el.dataset.idx));
+            });
+        });
+    }
+
+    /**
+     * 弹出单笔止损方式编辑弹窗（同时编辑总仓位止损 + 浮亏止损）
+     */
+    function openStopEditor(logId, idx) {
+        const row = state.adjustLog[idx];
+        if (!row) return;
+
+        const price = Number(row.price);
+        const totalShares = Math.abs(Number(row.shares)); // 该笔总股数
+        const capital = state.totalCapital || 0;
+
+        const curCapPct = Number(row.capitalStopPct || 1.0);
+        const curCapShares = Number(row.capitalStopShares || 0);
+        const curPctPct = Number(row.pctStopPct || 5.0);
+        const curPctShares = Number(row.pctStopShares || 0);
+
+        closeStopEditor();
+
+        const overlay = document.createElement('div');
+        overlay.className = 'adjust-modal-overlay';
+        overlay.innerHTML = `
+            <div class="adjust-modal adjust-modal-wide">
+                <div class="adjust-modal-head">
+                    <h4>止损配置 · ¥${price.toFixed(2)} × ${totalShares}股</h4>
+                    <button class="adjust-modal-close">×</button>
+                </div>
+                <div class="adjust-modal-body">
+                    <!-- 总仓位止损 -->
+                    <div class="adjust-modal-group">
+                        <div class="adjust-modal-group-title">总资金风险止损</div>
+                        <div class="adjust-modal-row">
+                            <label>风险比例</label>
+                            <div class="adjust-pct-input-wrap">
+                                <input id="capStopPct" type="number" min="0" max="2" step="0.1" value="${curCapPct.toFixed(1)}">
+                                <span>%（上限 2%）</span>
+                            </div>
+                        </div>
+                        <div class="adjust-modal-row">
+                            <label>止损股数</label>
+                            <input id="capStopShares" type="number" min="0" max="${totalShares}" step="1" value="${curCapShares}">
+                        </div>
+                        <div class="adjust-modal-preview" id="capStopPreview"></div>
+                    </div>
+
+                    <!-- 浮亏止损 -->
+                    <div class="adjust-modal-group">
+                        <div class="adjust-modal-group-title">该笔价格百分比止损</div>
+                        <div class="adjust-modal-row">
+                            <label>价格止损</label>
+                            <div class="adjust-pct-input-wrap">
+                                <input id="pctStopPct" type="number" min="0" max="50" step="0.1" value="${curPctPct.toFixed(1)}">
+                                <span>%</span>
+                            </div>
+                        </div>
+                        <div class="adjust-modal-row">
+                            <label>止损股数</label>
+                            <input id="pctStopShares" type="number" min="0" max="${totalShares}" step="1" value="${curPctShares}">
+                        </div>
+                        <div class="adjust-modal-preview" id="pctStopPreview"></div>
+                    </div>
+
+                    <div class="adjust-modal-sum" id="stopSumLine">合计：止损 <b>0</b> / ${totalShares} 股</div>
+                </div>
+                <div class="adjust-modal-foot">
+                    <button class="btn-secondary adjust-modal-cancel">取消</button>
+                    <button class="btn-primary adjust-modal-save">保存</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(overlay);
+
+        const close = () => overlay.remove();
+        overlay.querySelector('.adjust-modal-close').addEventListener('click', close);
+        overlay.querySelector('.adjust-modal-cancel').addEventListener('click', close);
+        overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+
+        // 预览计算
+        const preview = () => {
+            const capPct = Number($('capStopPct').value) || 0;
+            const capShares = Math.min(Math.max(Number($('capStopShares').value) || 0, 0), totalShares);
+            const pctPct = Number($('pctStopPct').value) || 0;
+            const pctShares = Math.min(Math.max(Number($('pctStopShares').value) || 0, 0), totalShares);
+
+            // 总仓位止损预览
+            if (capShares > 0 && capPct > 0 && capital > 0) {
+                const riskBudget = capital * capPct / 100; // 全仓风险
+                const perShareRisk = riskBudget / totalShares;
+                const capStopPrice = Math.max(price - perShareRisk, 0.01);
+                const capProfit = (capStopPrice - price) * capShares;
+                const pfCls = capProfit >= 0 ? 'up' : 'down';
+                const pfStr = (capProfit >= 0 ? '+' : '') + '¥' + money(Math.abs(capProfit));
+                $('capStopPreview').innerHTML =
+                    `止损价 <b class="up">¥${capStopPrice.toFixed(2)}</b>` +
+                    ` · 止损收益 <b class="${pfCls}">${pfStr}</b>` +
+                    ` · 单股 ${capProfit >= 0 ? '赚' : '亏'} <b class="${pfCls}">¥${perShareRisk.toFixed(2)}</b>` +
+                    ` · 全仓风险 ¥${money(riskBudget)}`;
+            } else if (capShares > 0 && capPct > 0) {
+                $('capStopPreview').innerHTML = '<span style="color:#7d8b9e">请填写总资金以计算</span>';
+            } else {
+                $('capStopPreview').innerHTML = '<span style="color:#7d8b9e">（未启用，止损股数为 0）</span>';
+            }
+
+            // 浮亏止损预览
+            if (pctShares > 0 && pctPct > 0) {
+                const pctStopPrice = Math.max(price * (1 - pctPct / 100), 0.01);
+                const pctProfit = (pctStopPrice - price) * pctShares;
+                const pfCls = pctProfit >= 0 ? 'up' : 'down';
+                const pfStr = (pctProfit >= 0 ? '+' : '') + '¥' + money(Math.abs(pctProfit));
+                $('pctStopPreview').innerHTML =
+                    `止损价 <b class="up">¥${pctStopPrice.toFixed(2)}</b>` +
+                    ` · 止损收益 <b class="${pfCls}">${pfStr}</b>`;
+            } else {
+                $('pctStopPreview').innerHTML = '<span style="color:#7d8b9e">（未启用，止损股数为 0）</span>';
+            }
+
+            // 合计校验
+            const totalStop = capShares + pctShares;
+            const sumLine = $('stopSumLine');
+            if (totalStop > totalShares) {
+                sumLine.innerHTML = `<span style="color:#ef4b5b">合计：止损 <b>${totalStop}</b> / ${totalShares} 股 ⚠️ 超出上限！</span>`;
+            } else {
+                sumLine.innerHTML = `合计：止损 <b>${totalStop}</b> / ${totalShares} 股`;
+            }
+
+            // 同步股数输入框的 max，避免互相超过
+            $('capStopShares').max = totalShares - pctShares;
+            $('pctStopShares').max = totalShares - capShares;
+        };
+
+        // 绑定所有输入事件
+        ['capStopPct', 'capStopShares', 'pctStopPct', 'pctStopShares'].forEach((id) => {
+            $(id).addEventListener('input', preview);
+        });
+
+        // capital 模式自动截断 2% 上限
+        $('capStopPct').addEventListener('change', () => {
+            if (Number($('capStopPct').value) > 2) {
+                $('capStopPct').value = 2;
+                toast('总资金风险比例上限 2%');
+            }
+        });
+
+        preview();
+
+        // 保存
+        overlay.querySelector('.adjust-modal-save').addEventListener('click', async () => {
+            let capPct = Number($('capStopPct').value) || 0;
+            let capShares = Math.max(Number($('capStopShares').value) || 0, 0);
+            let pctPct = Number($('pctStopPct').value) || 0;
+            let pctShares = Math.max(Number($('pctStopShares').value) || 0, 0);
+
+            // 校验
+            if (capPct > 2) { capPct = 2; $('capStopPct').value = 2; }
+            if (capShares + pctShares > totalShares) {
+                toast('止损股数合计不能超过 ' + totalShares + '，已自动截断');
+                if (capShares > totalShares) { capShares = totalShares; pctShares = 0; }
+                else { pctShares = totalShares - capShares; }
+            }
+
+            row.capitalStopPct = capPct;
+            row.capitalStopShares = capShares;
+            row.pctStopPct = pctPct;
+            row.pctStopShares = pctShares;
+            renderAdjustTable(state.adjustLog);
+
+            // 同步后端（仅真实流水）
+            if (row.id > 0) {
+                try {
+                    await api('/api/holdings/adjustments/' + row.id + '/stop', {
+                        method: 'PUT',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({
+                            capitalStopPct: capPct,
+                            capitalStopShares: capShares,
+                            pctStopPct: pctPct,
+                            pctStopShares: pctShares,
+                        }),
+                    });
+                } catch (err) {
+                    toast('保存止损配置失败：' + err.message);
+                }
+            }
+            close();
+        });
+    }
+
+    function closeStopEditor() {
+        const old = document.querySelector('.adjust-modal-overlay');
+        if (old) old.remove();
     }
 })();

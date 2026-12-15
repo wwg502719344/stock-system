@@ -202,17 +202,33 @@ public class HoldingController {
             row.put("shares", log.getShares());
             row.put("amount", log.getAmount());
             row.put("cumulativeShares", cumulativeShares);
-            // 该笔买入后的加权成本（后续加仓时会重新加权）
             row.put("weightedCost", cumulativeShares > 0
                     ? holding.getCost().doubleValue() // 当前最终成本（作为参考）
                     : 0);
+            row.put("capitalStopPct", log.getCapitalStopPct());
+            row.put("capitalStopShares", log.getCapitalStopShares());
+            row.put("pctStopPct", log.getPctStopPct());
+            row.put("pctStopShares", log.getPctStopShares());
             result.add(row);
         }
 
-        // 如果没有任何流水（旧持仓没有记录），补一个虚拟 open 记录
+        // 如果没有任何流水（旧持仓没有记录），自动落一条 open 记录到数据库
         if (result.isEmpty()) {
+            AdjustmentLog auto = new AdjustmentLog();
+            auto.setHoldingId(holding.getId());
+            auto.setTradeType("open");
+            auto.setPrice(holding.getCost());
+            auto.setShares(holding.getShares());
+            auto.setAmount(holding.getCost().multiply(BigDecimal.valueOf(holding.getShares())));
+            auto.setTradeAt(holding.getCreatedAt());
+            auto.setCapitalStopPct(new BigDecimal("1.00"));
+            auto.setCapitalStopShares(holding.getShares());
+            auto.setPctStopPct(new BigDecimal("5.00"));
+            auto.setPctStopShares(0L);
+            auto = adjustmentLogRepository.save(auto);
+
             Map<String, Object> row = new HashMap<>();
-            row.put("id", 0);
+            row.put("id", auto.getId()); // 真实 id，前端保存能持久化
             row.put("tradeType", "open");
             row.put("tradeAt", holding.getCreatedAt().toString());
             row.put("price", holding.getCost());
@@ -220,9 +236,64 @@ public class HoldingController {
             row.put("amount", holding.getCost().multiply(BigDecimal.valueOf(holding.getShares())));
             row.put("cumulativeShares", holding.getShares());
             row.put("weightedCost", holding.getCost().doubleValue());
+            row.put("capitalStopPct", auto.getCapitalStopPct());
+            row.put("capitalStopShares", auto.getCapitalStopShares());
+            row.put("pctStopPct", auto.getPctStopPct());
+            row.put("pctStopShares", auto.getPctStopShares());
             result.add(row);
         }
 
+        return result;
+    }
+
+    /**
+     * 更新某笔交易的止损配置（两种方式独立配置）
+     * body: { capitalStopPct, capitalStopShares, pctStopPct, pctStopShares }
+     * 校验: capitalStopShares + pctStopShares 不能超过 |shares|
+     */
+    @PutMapping("/adjustments/{adjId}/stop")
+    public Map<String, Object> updateAdjustmentStop(@PathVariable Long adjId,
+                                                     @RequestBody Map<String, Object> body) {
+        AdjustmentLog log = adjustmentLogRepository.findById(adjId)
+                .orElseThrow(() -> new IllegalArgumentException("AdjustmentLog not found: " + adjId));
+
+        long capitalShares = body.containsKey("capitalStopShares")
+                ? Long.parseLong(body.get("capitalStopShares").toString())
+                : log.getCapitalStopShares();
+        long pctShares = body.containsKey("pctStopShares")
+                ? Long.parseLong(body.get("pctStopShares").toString())
+                : log.getPctStopShares();
+        long totalStop = Math.abs(capitalShares) + Math.abs(pctShares);
+        long maxShares = Math.abs(log.getShares());
+        if (totalStop > maxShares) {
+            throw new IllegalArgumentException(
+                    "止损股数合计 (" + totalStop + ") 不能超过该笔总股数 (" + maxShares + ")");
+        }
+
+        if (body.containsKey("capitalStopPct")) {
+            BigDecimal pct = new BigDecimal(body.get("capitalStopPct").toString());
+            if (pct.compareTo(BigDecimal.ZERO) < 0 || pct.compareTo(new BigDecimal("2.00")) > 0) {
+                throw new IllegalArgumentException("总资金风险比例必须在 0 ~ 2% 之间");
+            }
+            log.setCapitalStopPct(pct);
+        }
+        if (body.containsKey("capitalStopShares")) {
+            log.setCapitalStopShares(capitalShares);
+        }
+        if (body.containsKey("pctStopPct")) {
+            log.setPctStopPct(new BigDecimal(body.get("pctStopPct").toString()));
+        }
+        if (body.containsKey("pctStopShares")) {
+            log.setPctStopShares(pctShares);
+        }
+
+        log = adjustmentLogRepository.save(log);
+        Map<String, Object> result = new HashMap<>();
+        result.put("id", log.getId());
+        result.put("capitalStopPct", log.getCapitalStopPct());
+        result.put("capitalStopShares", log.getCapitalStopShares());
+        result.put("pctStopPct", log.getPctStopPct());
+        result.put("pctStopShares", log.getPctStopShares());
         return result;
     }
 

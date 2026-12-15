@@ -1,4 +1,4 @@
-:root {
+﻿:root {
     --bg: #080b10;
     --panel: #0e141d;
     --panel-2: #121b26;
@@ -14,6 +14,27 @@
 
 * {
     box-sizing: border-box;
+}
+
+/* 全局隐藏滚动条，保留滚轮/触摸板滚动能力 */
+* {
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+}
+*::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+    opacity: 0 !important;
+}
+html, body {
+    scrollbar-width: none !important;
+}
+html::-webkit-scrollbar,
+body::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
 }
 
 [hidden] {
@@ -2131,6 +2152,191 @@ button {
 .adjust-table .type-reduce {
     background: rgba(105, 187, 114, 0.15);
     color: #69bb72;
+}
+
+/* 可点击的止损类型链接 */
+.adjust-stop-edit {
+    color: #4aa3ff;
+    cursor: pointer;
+    text-decoration: none;
+    border-bottom: 1px dashed rgba(74, 163, 255, 0.4);
+    transition: all 0.15s ease;
+}
+.adjust-stop-edit:hover {
+    color: #7abfff;
+    border-bottom-color: #7abfff;
+}
+
+/* ============ 止损编辑弹窗 ============ */
+.adjust-modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(10, 16, 28, 0.75);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 9999;
+    backdrop-filter: blur(4px);
+}
+.adjust-modal {
+    width: 440px;
+    background: #121a2a;
+    border: 1px solid #263244;
+    border-radius: 14px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
+    overflow: hidden;
+    color: #dbe4f0;
+}
+.adjust-modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 18px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+.adjust-modal-head h4 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: #dbe4f0;
+}
+.adjust-modal-close {
+    background: none;
+    border: none;
+    color: #7d8b9e;
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+    padding: 0 4px;
+}
+.adjust-modal-close:hover { color: #dbe4f0; }
+
+.adjust-modal-body { padding: 16px 18px; }
+.adjust-modal-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 14px;
+}
+.adjust-modal-row label {
+    width: 110px;
+    color: #9aa8bb;
+    font-size: 13px;
+    flex-shrink: 0;
+}
+.adjust-modal-row select,
+.adjust-modal-row input {
+    flex: 1;
+    padding: 7px 10px;
+    background: #0e1524;
+    border: 1px solid #263244;
+    border-radius: 8px;
+    color: #dbe4f0;
+    font-size: 13px;
+    min-width: 0;
+}
+.adjust-modal-row select:focus,
+.adjust-modal-row input:focus {
+    outline: none;
+    border-color: #4aa3ff;
+}
+
+.adjust-pct-input-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1;
+}
+.adjust-pct-input-wrap input {
+    flex: 1;
+}
+.adjust-pct-input-wrap span { color: #7d8b9e; font-size: 13px; }
+
+.adjust-modal-preview {
+    padding: 12px 14px;
+    background: rgba(74, 163, 255, 0.08);
+    border: 1px solid rgba(74, 163, 255, 0.2);
+    border-radius: 8px;
+    font-size: 13px;
+    color: #c8d3e3;
+    line-height: 1.7;
+}
+.adjust-modal-preview b.up {
+    color: #ef4b5b;
+    font-weight: 600;
+}
+
+.adjust-modal-foot {
+    display: flex;
+    gap: 10px;
+    justify-content: flex-end;
+    padding: 12px 18px;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+.adjust-modal-foot button {
+    padding: 8px 18px;
+    border-radius: 8px;
+    font-size: 13px;
+    cursor: pointer;
+    border: none;
+}
+.adjust-modal-foot .btn-secondary {
+    background: rgba(255, 255, 255, 0.06);
+    color: #dbe4f0;
+    border: 1px solid #263244;
+}
+.adjust-modal-foot .btn-secondary:hover {
+    background: rgba(255, 255, 255, 0.1);
+}
+.adjust-modal-foot .btn-primary {
+    background: linear-gradient(135deg, #3a8cff, #2b6fdd);
+    color: #fff;
+}
+.adjust-modal-foot .btn-primary:hover {
+    background: linear-gradient(135deg, #4a9bff, #347ae6);
+}
+
+/* 宽弹窗 */
+.adjust-modal-wide { width: 520px; }
+
+/* 弹窗内分组 */
+.adjust-modal-group {
+    margin-bottom: 14px;
+    padding-bottom: 12px;
+    border-bottom: 1px dashed rgba(255, 255, 255, 0.08);
+}
+.adjust-modal-group:last-of-type {
+    border-bottom: none;
+    margin-bottom: 10px;
+}
+.adjust-modal-group-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #4aa3ff;
+    margin-bottom: 10px;
+    padding-left: 8px;
+    border-left: 3px solid #4aa3ff;
+    background: rgba(74, 163, 255, 0.06);
+    padding: 4px 8px;
+    border-radius: 4px;
+}
+
+/* 合计行 */
+.adjust-modal-sum {
+    padding: 10px 14px;
+    background: rgba(255, 255, 255, 0.03);
+    border-radius: 8px;
+    font-size: 13px;
+    color: #c8d3e3;
+    text-align: center;
+}
+.adjust-modal-sum b { color: #4aa3ff; font-weight: 600; }
+
+/* 表格内小字（止损%） */
+.adjust-sub {
+    font-size: 11px;
+    color: #7d8b9e;
+    font-weight: normal;
 }
 
 /* ============ 收益曲线 ============ */
