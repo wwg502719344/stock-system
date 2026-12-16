@@ -1,4 +1,4 @@
-﻿server:
+server:
   port: 8080
   servlet:
     encoding:
@@ -8,6 +8,17 @@
 spring:
   application:
     name: stock-system
+  web:
+    resources:
+      # 优先从源码目录读静态文件，前端修改后无需重新打包，Ctrl+Shift+R 即可
+      static-locations:
+        - file:/D:/stock/src/main/resources/static/
+        - classpath:/static/
+      cache:
+        period: 0
+  mvc:
+    cache:
+      time-seconds: 0
   datasource:
     url: ${DB_URL}
     username: ${DB_USERNAME}

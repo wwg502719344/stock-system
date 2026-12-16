@@ -2375,6 +2375,7 @@
 
             // 更新标题
             const holding = (state.holdings || []).find((h) => h.id === holdingId);
+            state.adjustHolding = holding; // 保存当前持仓引用，用于获取当前价
             const name = holding && holding.quote ? holding.quote.name : (holding ? holding.symbol.toUpperCase() : '');
             $('adjustCardTitle').textContent = (name ? name + ' · ' : '') + '加仓记录 · 止损建议';
             renderAdjustTable(data);
@@ -2392,6 +2393,7 @@
     function renderAdjustTable(logs) {
         const tbody = $('adjustTableBody');
         const totalCapital = state.totalCapital || 0;
+        const curPrice = state.adjustHolding && state.adjustHolding.quote ? Number(state.adjustHolding.quote.price) : 0;
         let html = '';
         let totalCost = 0;
         let totalShares = 0;
@@ -2424,11 +2426,11 @@
                 capProfit = (capStopPrice - price) * capitalStopShares; // 按实际止损股数等比例缩放
             }
 
-            // ====== 浮亏止损计算 ======
+            // ====== 浮亏止损计算（按当前价，收益 vs 成本价）======
             let pctStopPrice = null, pctProfit = null;
-            if (isBuy && pctStopShares > 0) {
-                pctStopPrice = Math.max(price * (1 - pctStopPct / 100), 0.01);
-                pctProfit = (pctStopPrice - price) * pctStopShares; // 可正可负
+            if (isBuy && pctStopShares > 0 && curPrice > 0) {
+                pctStopPrice = Math.max(curPrice * (1 - pctStopPct / 100), 0.01);
+                pctProfit = (pctStopPrice - price) * pctStopShares; // vs 成本价 → 实际盈亏
             }
 
             // 类型 tag
@@ -2440,7 +2442,7 @@
             // 收益颜色：正数红色(.up 赚)，负数绿色(.down 亏) —— A股风格
             const profitCls = (v) => v != null ? (v >= 0 ? 'up' : 'down') : '';
             const profitFmt = (v) => v != null
-                ? (v >= 0 ? '+' : '') + '¥' + money(Math.abs(v))
+                ? (v >= 0 ? '+' : '-') + '¥' + money(Math.abs(v))
                 : null;
 
             // 单元格渲染
@@ -2507,6 +2509,8 @@
         const price = Number(row.price);
         const totalShares = Math.abs(Number(row.shares)); // 该笔总股数
         const capital = state.totalCapital || 0;
+        const curPrice = state.adjustHolding && state.adjustHolding.quote
+            ? Number(state.adjustHolding.quote.price) : price; // 当前价，浮亏止损按此计算
 
         const curCapPct = Number(row.capitalStopPct || 1.0);
         const curCapShares = Number(row.capitalStopShares || 0);
@@ -2520,7 +2524,7 @@
         overlay.innerHTML = `
             <div class="adjust-modal adjust-modal-wide">
                 <div class="adjust-modal-head">
-                    <h4>止损配置 · ¥${price.toFixed(2)} × ${totalShares}股</h4>
+                    <h4>止损配置 · 成本¥${price.toFixed(2)} / 现价¥${curPrice.toFixed(2)} × ${totalShares}股</h4>
                     <button class="adjust-modal-close">×</button>
                 </div>
                 <div class="adjust-modal-body">
@@ -2587,7 +2591,7 @@
                 const capStopPrice = Math.max(price - perShareRisk, 0.01);
                 const capProfit = (capStopPrice - price) * capShares;
                 const pfCls = capProfit >= 0 ? 'up' : 'down';
-                const pfStr = (capProfit >= 0 ? '+' : '') + '¥' + money(Math.abs(capProfit));
+                const pfStr = (capProfit >= 0 ? '+' : '-') + '¥' + money(Math.abs(capProfit));
                 $('capStopPreview').innerHTML =
                     `止损价 <b class="up">¥${capStopPrice.toFixed(2)}</b>` +
                     ` · 止损收益 <b class="${pfCls}">${pfStr}</b>` +
@@ -2599,15 +2603,16 @@
                 $('capStopPreview').innerHTML = '<span style="color:#7d8b9e">（未启用，止损股数为 0）</span>';
             }
 
-            // 浮亏止损预览
+            // 浮亏止损预览（止损价按当前价，收益 vs 成本价）
             if (pctShares > 0 && pctPct > 0) {
-                const pctStopPrice = Math.max(price * (1 - pctPct / 100), 0.01);
+                const pctStopPrice = Math.max(curPrice * (1 - pctPct / 100), 0.01);
                 const pctProfit = (pctStopPrice - price) * pctShares;
                 const pfCls = pctProfit >= 0 ? 'up' : 'down';
-                const pfStr = (pctProfit >= 0 ? '+' : '') + '¥' + money(Math.abs(pctProfit));
+                const pfStr = (pctProfit >= 0 ? '+' : '-') + '¥' + money(Math.abs(pctProfit));
                 $('pctStopPreview').innerHTML =
                     `止损价 <b class="up">¥${pctStopPrice.toFixed(2)}</b>` +
-                    ` · 止损收益 <b class="${pfCls}">${pfStr}</b>`;
+                    ` · 止损收益 <b class="${pfCls}">${pfStr}</b>` +
+                    ` · 基于现价 ¥${curPrice.toFixed(2)}`;
             } else {
                 $('pctStopPreview').innerHTML = '<span style="color:#7d8b9e">（未启用，止损股数为 0）</span>';
             }
