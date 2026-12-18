@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
@@ -177,7 +177,7 @@
 
             <div id="stockModePanel">
                 <div class="stock-selected" id="riskStockSelected">请在左侧选择股票</div>
-                <div class="calc-form calc-form-3">
+                <div class="calc-form calc-form-3" id="riskForm">
                     <label>止损方式
                         <select id="riskStopMode">
                             <option value="pct5">幅度止损 5%</option>
@@ -186,6 +186,7 @@
                             <option value="ma10">跌破 10 日均线</option>
                             <option value="ma20">跌破 20 日均线</option>
                             <option value="low20">跌破 20 日最低价</option>
+                            <option value="riskBudget">按总仓位风险反推止损价</option>
                         </select>
                     </label>
                     <label>总资金（元）
@@ -193,6 +194,9 @@
                     </label>
                     <label>单笔风险（%）
                         <input id="riskRisk" type="number" min="0.1" max="10" step="0.1" value="1">
+                    </label>
+                    <label id="riskHoldingLabel" hidden>持仓股数
+                        <input id="riskHolding" type="number" min="100" step="100" value="1000" placeholder="仅反推止损价时需要">
                     </label>
                 </div>
                 <div class="calc-result" id="stockStopResult">

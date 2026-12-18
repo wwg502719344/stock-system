@@ -1,4 +1,4 @@
-﻿:root {
+:root {
     --bg: #080b10;
     --panel: #0e141d;
     --panel-2: #121b26;
@@ -1383,6 +1383,10 @@ button {
     grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+.calc-form-4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
 .tech-ref {
     margin-top: 10px;
     color: var(--muted);
@@ -1399,10 +1403,15 @@ button {
     .calc-form-3 {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
+
+    .calc-form-4 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
 }
 
 @media (max-width: 680px) {
-    .calc-form-3 {
+    .calc-form-3,
+    .calc-form-4 {
         grid-template-columns: minmax(0, 1fr);
     }
 

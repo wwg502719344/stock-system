@@ -1,4 +1,4 @@
-﻿(() => {
+(() => {
     'use strict';
 
     const UP = '#ef4b5b';
@@ -43,6 +43,8 @@
         adjustLog: null,
         adjustRiskPct: 1.0,
         totalCapital: 0,
+        totalMarketValue: 0,
+        capitalOverridden: { riskCapital: false, calcCapital: false },
     };
 
     const $ = (id) => document.getElementById(id);
@@ -812,14 +814,42 @@
         }
     }
 
+    function syncRiskFormLayout() {
+        const isBudget = $('riskStopMode').value === 'riskBudget';
+        const label = $('riskHoldingLabel');
+        const form = $('riskForm');
+        label.hidden = !isBudget;
+        form.classList.toggle('calc-form-4', isBudget);
+        form.classList.toggle('calc-form-3', !isBudget);
+    }
+
     function bindRiskTools() {
         [
-            'calcCapital', 'calcRisk', 'calcEntry', 'calcStop',
+            'calcRisk', 'calcEntry', 'calcStop',
             'drawdownPeak', 'drawdownNow',
             'holdCost', 'holdNow', 'holdShares',
-            'riskCapital', 'riskRisk',
+            'riskRisk', 'riskHolding',
         ].forEach((id) => $(id).addEventListener('input', calculateAll));
-        $('riskStopMode').addEventListener('change', calculateAll);
+
+        // 总资金输入框：一旦用户手动输入，就不再跟随总市值自动同步
+        ['riskCapital', 'calcCapital'].forEach((id) => {
+            $(id).addEventListener('input', () => {
+                state.capitalOverridden[id] = true;
+                calculateAll();
+            });
+            // 右键菜单提供「恢复跟随总市值」选项（用简单的 focus + Ctrl+点击重置）
+            // 这里改用双击重置更友好
+            $(id).addEventListener('dblclick', () => {
+                state.capitalOverridden[id] = false;
+                syncCapitalFromMarketValue();
+                calculateAll();
+            });
+        });
+        $('riskStopMode').addEventListener('change', () => {
+            syncRiskFormLayout();
+            calculateAll();
+        });
+        syncRiskFormLayout();
 
         // 收益曲线模式切换
         $('profitModeTabs').addEventListener('click', (event) => {
@@ -954,6 +984,7 @@
         const price = stock.quote.price;
         const capital = readNumber('riskCapital');
         const riskPct = readNumber('riskRisk');
+        const mode = $('riskStopMode').value;
         if (!Number.isFinite(price) || price <= 0) {
             box.innerHTML = '<div class="result-tip warn">当前没有有效行情价，请稍后重试。</div>';
             return;
@@ -963,9 +994,21 @@
             return;
         }
 
-        const stop = resolveStopPrice($('riskStopMode').value, price, stock.kline || []);
+        const riskBudget = capital * riskPct / 100;
+        let userShares = null;
+        if (mode === 'riskBudget') {
+            userShares = readNumber('riskHolding');
+            if (userShares === null || userShares <= 0) {
+                box.innerHTML = '<div class="result-tip warn">请输入有效的持仓股数。</div>';
+                return;
+            }
+        }
+
+        const stop = resolveStopPrice(mode, price, stock.kline || [], riskBudget, userShares || 0);
         if (!stop) {
-            box.innerHTML = '<div class="result-tip warn">该股票的历史K线数据不足，无法计算所选技术止损位。</div>';
+            box.innerHTML = mode === 'riskBudget'
+                ? '<div class="result-tip warn">请输入持仓股数，系统将按风险预算反推止损价。</div>'
+                : '<div class="result-tip warn">该股票的历史K线数据不足，无法计算所选技术止损位。</div>';
             return;
         }
         if (!(stop.price > 0) || stop.price >= price) {
@@ -974,13 +1017,25 @@
             return;
         }
 
-        const riskBudget = capital * riskPct / 100;
         const riskPerShare = price - stop.price;
         const stopPct = (riskPerShare / price) * 100;
-        const riskShares = Math.floor(riskBudget / riskPerShare / 100) * 100;
-        const capShares = Math.floor((capital * 0.2) / price / 100) * 100;
-        const shares = Math.min(riskShares, capShares);
-        const positionCapped = riskShares > capShares;
+        let shares;
+        let riskShares, capShares, positionCapped = false;
+        if (mode === 'riskBudget') {
+            // 反推模式：用用户输入的持仓股数
+            shares = Math.floor(userShares / 100) * 100;
+            if (shares < 100) shares = 100;
+            capShares = Math.floor((capital * 0.2) / price / 100) * 100;
+            if (shares > capShares && capShares >= 100) {
+                positionCapped = true;
+                shares = capShares;
+            }
+        } else {
+            riskShares = Math.floor(riskBudget / riskPerShare / 100) * 100;
+            capShares = Math.floor((capital * 0.2) / price / 100) * 100;
+            shares = Math.min(riskShares, capShares);
+            positionCapped = riskShares > capShares;
+        }
 
         if (shares < 100) {
             box.innerHTML = '<div class="result-hero"><span>建议止损价</span><strong>' + fmtNum(stop.price)
@@ -1036,7 +1091,7 @@
             ${tipHtml}`;
     }
 
-    function resolveStopPrice(mode, price, kline) {
+    function resolveStopPrice(mode, price, kline, riskBudget, shares) {
         if (mode === 'pct5') {
             return {price: price * 0.95, label: '幅度止损 5%'};
         }
@@ -1051,6 +1106,11 @@
         if (mode === 'low20') {
             const value = lowestOf(kline, 20);
             return value === null ? null : {price: value, label: '20日最低价'};
+        }
+        if (mode === 'riskBudget') {
+            if (!riskBudget || !shares || shares <= 0) return null;
+            const riskPerShare = riskBudget / shares;
+            return {price: price - riskPerShare, label: '总仓位风险（按风险预算反推）'};
         }
         return null;
     }
@@ -1552,6 +1612,27 @@
                 <span>行情有效 <b>${pnlCount}</b></span>
                 ${warnTag}
             </div>`;
+
+        // 把总市值同步到「仓位与止损计算」的总资金输入框（未手动改写时）
+        state.totalMarketValue = totalMarketValue;
+        syncCapitalFromMarketValue();
+    }
+
+    function syncCapitalFromMarketValue() {
+        const mv = state.totalMarketValue;
+        if (!mv || mv <= 0) return;
+        if (!state.capitalOverridden.riskCapital) {
+            const el = $('riskCapital');
+            if (el && Number(el.value) !== mv) {
+                el.value = Math.round(mv);
+            }
+        }
+        if (!state.capitalOverridden.calcCapital) {
+            const el = $('calcCapital');
+            if (el && Number(el.value) !== mv) {
+                el.value = Math.round(mv);
+            }
+        }
     }
 
     function renderHoldingItem(h) {
