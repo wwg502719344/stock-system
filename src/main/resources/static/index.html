@@ -180,13 +180,14 @@
                 <div class="calc-form calc-form-3" id="riskForm">
                     <label>止损方式
                         <select id="riskStopMode">
-                            <option value="pct5">幅度止损 5%</option>
+                            <option value="peakControl">峰值回撤</option>
+                            <option value="riskBudget">总仓风险控制</option>
+                            <option value="pct5" selected>幅度止损 5%</option>
                             <option value="pct8">幅度止损 8%</option>
                             <option value="ma5">跌破 5 日均线</option>
                             <option value="ma10">跌破 10 日均线</option>
                             <option value="ma20">跌破 20 日均线</option>
                             <option value="low20">跌破 20 日最低价</option>
-                            <option value="riskBudget">按总仓位风险反推止损价</option>
                         </select>
                     </label>
                     <label>总资金（元）
@@ -197,6 +198,9 @@
                     </label>
                     <label id="riskHoldingLabel" hidden>持仓股数
                         <input id="riskHolding" type="number" min="100" step="100" value="1000" placeholder="仅反推止损价时需要">
+                    </label>
+                    <label id="peakRetraceLabel" hidden>回撤百分比（%）
+                        <input id="peakRetrace" type="number" min="1" max="100" step="1" value="5" placeholder="从最高价回撤">
                     </label>
                 </div>
                 <div class="calc-result" id="stockStopResult">
@@ -416,6 +420,6 @@
 </div>
 
 <script src="/vendor/echarts.min.js"></script>
-<script src="/app.js?v=20261215f"></script>
+<script src="/app.js?v=20261221f"></script>
 </body>
 </html>

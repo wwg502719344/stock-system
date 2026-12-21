@@ -115,31 +115,26 @@ public class MarketDataClient {
     }
 
     public List<KlinePointDto> fetchKline(String symbol, int count) {
-        String url = klineUrl + "?param=" + symbol + ",day,,," + count + ",qfq";
+        String url = klineUrl + "?symbol=" + symbol + "&scale=240&ma=no&datalen=" + count;
         byte[] bytes = getBytes(url);
         if (bytes == null) {
             return List.of();
         }
         try {
-            JsonNode root = objectMapper.readTree(bytes);
-            JsonNode node = root.path("data").path(symbol);
-            JsonNode rows = node.path("qfqday");
+            JsonNode rows = objectMapper.readTree(bytes);
             if (!rows.isArray() || rows.isEmpty()) {
-                rows = node.path("day");
+                return List.of();
             }
             List<KlinePointDto> points = new ArrayList<>();
             for (JsonNode row : rows) {
-                if (!row.isArray() || row.size() < 6) {
-                    continue;
-                }
-                points.add(new KlinePointDto(
-                        row.get(0).asText(),
-                        row.get(1).asDouble(),
-                        row.get(2).asDouble(),
-                        row.get(3).asDouble(),
-                        row.get(4).asDouble(),
-                        (long) row.get(5).asDouble()
-                ));
+                String date = row.path("day").asText("");
+                if (date.isBlank()) continue;
+                double open = parseDouble(row.path("open").asText());
+                double close = parseDouble(row.path("close").asText());
+                double high = parseDouble(row.path("high").asText());
+                double low = parseDouble(row.path("low").asText());
+                long volume = (long) parseDouble(row.path("volume").asText());
+                points.add(new KlinePointDto(date, open, close, high, low, volume));
             }
             return points;
         } catch (Exception e) {

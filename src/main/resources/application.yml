@@ -47,7 +47,7 @@ app:
   market:
     quote-url: https://qt.gtimg.cn/q=
     minute-url: https://web.ifzq.gtimg.cn/appstock/app/minute/query
-    kline-url: https://web.ifzq.gtimg.cn/appstock/app/fqkline/get
+    kline-url: https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData
     sina-list-url: https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.getHQNodeData
     kline-count: 320
     minute-cache-seconds: 30

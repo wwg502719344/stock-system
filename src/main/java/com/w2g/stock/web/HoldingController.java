@@ -7,6 +7,8 @@ import com.w2g.stock.repository.AdjustmentLogRepository;
 import com.w2g.stock.repository.DailyKlineRepository;
 import com.w2g.stock.repository.HoldingRepository;
 import com.w2g.stock.service.HoldingService;
+import com.w2g.stock.service.MarketDataService;
+import com.w2g.stock.web.dto.QuoteDto;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -32,15 +34,18 @@ public class HoldingController {
     private final HoldingRepository holdingRepository;
     private final DailyKlineRepository dailyKlineRepository;
     private final AdjustmentLogRepository adjustmentLogRepository;
+    private final MarketDataService marketDataService;
 
     public HoldingController(HoldingService holdingService,
                              HoldingRepository holdingRepository,
                              DailyKlineRepository dailyKlineRepository,
-                             AdjustmentLogRepository adjustmentLogRepository) {
+                             AdjustmentLogRepository adjustmentLogRepository,
+                             MarketDataService marketDataService) {
         this.holdingService = holdingService;
         this.holdingRepository = holdingRepository;
         this.dailyKlineRepository = dailyKlineRepository;
         this.adjustmentLogRepository = adjustmentLogRepository;
+        this.marketDataService = marketDataService;
     }
 
     @GetMapping
@@ -88,6 +93,14 @@ public class HoldingController {
     public Map<String, Object> profitCurve(@PathVariable Long id) {
         Holding holding = holdingRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Holding not found: " + id));
+
+        // 先刷新该股票和上证指数的K线数据（带5分钟缓存）
+        try {
+            marketDataService.getKline(holding.getSymbol(), 320);
+            marketDataService.getKline("sh000001", 320);
+        } catch (Exception ignored) {
+            // 刷新失败时继续使用已有缓存数据，不阻断收益曲线展示
+        }
 
         BigDecimal cost = holding.getCost();
         long shares = holding.getShares();
@@ -162,6 +175,42 @@ public class HoldingController {
                 indexPcts.add(Math.round(idxPct * 10000.0) / 10000.0);
             } else {
                 indexPcts.add(null);
+            }
+        }
+
+        // 用实时行情补今日收益点（日K线要等收盘后才有，盘中用实时价）
+        LocalDate today = LocalDate.now();
+        LocalDate lastKlineDate = klines.isEmpty() ? createdDate : klines.get(klines.size() - 1).getTradeDate();
+        if (!lastKlineDate.isAfter(today.minusDays(1))) {
+            // 个股实时价
+            try {
+                QuoteDto quote = marketDataService.getQuote(holding.getSymbol());
+                if (quote != null && quote.price() > 0) {
+                    double pct = (quote.price() - costDouble) / costDouble * 100;
+                    double amount = (quote.price() - costDouble) * shares;
+                    double asset = quote.price() * shares;
+                    dates.add(today.toString());
+                    pnlPcts.add(Math.round(pct * 10000.0) / 10000.0);
+                    pnlAmounts.add(Math.round(amount * 100.0) / 100.0);
+                    totalAssets.add(Math.round(asset * 100.0) / 100.0);
+                }
+            } catch (Exception ignored) {
+                // 实时行情拿不到就跳过补点
+            }
+
+            // 指数实时价
+            try {
+                QuoteDto idxQuote = marketDataService.getQuote("sh000001");
+                if (idxQuote != null && idxQuote.price() > 0 && indexBase > 0) {
+                    double idxPct = (idxQuote.price() - indexBase) / indexBase * 100;
+                    indexPcts.add(Math.round(idxPct * 10000.0) / 10000.0);
+                } else if (!indexPcts.isEmpty()) {
+                    indexPcts.add(indexPcts.get(indexPcts.size() - 1));
+                }
+            } catch (Exception ignored) {
+                if (!indexPcts.isEmpty()) {
+                    indexPcts.add(indexPcts.get(indexPcts.size() - 1));
+                }
             }
         }
 

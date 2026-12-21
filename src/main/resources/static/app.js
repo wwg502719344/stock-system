@@ -815,10 +815,14 @@
     }
 
     function syncRiskFormLayout() {
-        const isBudget = $('riskStopMode').value === 'riskBudget';
-        const label = $('riskHoldingLabel');
+        const mode = $('riskStopMode').value;
+        const isBudget = mode === 'riskBudget';
+        const isPeak = mode === 'peakControl';
+        $('riskHoldingLabel').hidden = !isBudget;
+        $('peakRetraceLabel').hidden = !isPeak;
+        $('riskCapital').closest('label').hidden = isPeak;
+        $('riskRisk').closest('label').hidden = isPeak;
         const form = $('riskForm');
-        label.hidden = !isBudget;
         form.classList.toggle('calc-form-4', isBudget);
         form.classList.toggle('calc-form-3', !isBudget);
     }
@@ -828,7 +832,7 @@
             'calcRisk', 'calcEntry', 'calcStop',
             'drawdownPeak', 'drawdownNow',
             'holdCost', 'holdNow', 'holdShares',
-            'riskRisk', 'riskHolding',
+            'riskRisk', 'riskHolding', 'peakRetrace',
         ].forEach((id) => $(id).addEventListener('input', calculateAll));
 
         // 总资金输入框：一旦用户手动输入，就不再跟随总市值自动同步
@@ -982,13 +986,72 @@
         }
 
         const price = stock.quote.price;
-        const capital = readNumber('riskCapital');
-        const riskPct = readNumber('riskRisk');
         const mode = $('riskStopMode').value;
         if (!Number.isFinite(price) || price <= 0) {
             box.innerHTML = '<div class="result-tip warn">当前没有有效行情价，请稍后重试。</div>';
             return;
         }
+
+        // ===== peakControl 模式：最高盈利控制 =====
+        if (mode === 'peakControl') {
+            const retracePct = readNumber('peakRetrace');
+            if (retracePct === null || retracePct <= 0 || retracePct >= 100) {
+                box.innerHTML = '<div class="result-tip warn">请输入有效的回撤百分比（1-99%）。</div>';
+                return;
+            }
+            // 从收益曲线里取持仓以来的最高收益率
+            const profitData = state.profitData;
+            const holding = (state.holdings || []).find((h) => h.symbol === stock.symbol);
+            if (!profitData || !profitData.pnlPcts || profitData.pnlPcts.length < 2 || !holding) {
+                box.innerHTML = '<div class="result-tip warn">请先选中你的持仓股票，系统才能从收益曲线计算历史最高收益率。</div>';
+                return;
+            }
+            const peakPct = Math.max(...profitData.pnlPcts);
+            if (!peakPct || peakPct <= 0) {
+                box.innerHTML = '<div class="result-tip warn">当前还没有盈利高点，无法设置盈利回撤控制。</div>';
+                return;
+            }
+            const costDouble = Number(holding.cost || 0);
+            const shares = Number(holding.shares || 0);
+            // 历史峰值价 = 成本价 × (1 + 最高收益率)
+            const peakClose = costDouble * (1 + peakPct / 100);
+            // 止盈价 = 峰值价 × (1 - 回撤%) —— 按价格回撤计算
+            const stopPrice = peakClose * (1 - retracePct / 100);
+            const stopPct = (stopPrice - costDouble) / costDouble * 100;
+            const maxProfitPerShare = peakClose - costDouble;
+            const currentPct = profitData.pnlPcts[profitData.pnlPcts.length - 1];
+            const currentPrice = costDouble * (1 + currentPct / 100);
+            // 当前价距峰值已回撤多少 %
+            const dropFromPeakPct = (peakClose - currentPrice) / peakClose * 100;
+            const aboveStop = currentPrice >= stopPrice;
+
+            box.innerHTML = `
+                <div class="result-hero">
+                    <span>建议止盈价（峰值 ${fmtNum(peakClose)} 回撤 ${retracePct}%）</span>
+                    <strong>${fmtNum(stopPrice)}</strong>
+                    <em>收益率 ${stopPct.toFixed(2)}% · 距当前 ${(currentPrice - stopPrice >= 0 ? '+' : '')}${((currentPrice - stopPrice) / currentPrice * 100).toFixed(2)}%</em>
+                </div>
+                <div class="result-grid">
+                    <div><span>控制方式</span><b>峰值回撤 ${retracePct}%</b></div>
+                    <div><span>历史峰值价</span><b>${fmtNum(peakClose)}</b></div>
+                    <div><span>历史最高盈利</span><b>¥${money(maxProfitPerShare * shares)}</b></div>
+                    <div><span>峰值收益率</span><b>${peakPct.toFixed(2)}%</b></div>
+                    <div><span>当前价</span><b>${fmtNum(currentPrice)}</b></div>
+                    <div><span>当前收益率</span><b class="${currentPct >= 0 ? 'up' : 'down'}">${currentPct.toFixed(2)}%</b></div>
+                    <div><span>距峰值已回撤</span><b>${dropFromPeakPct.toFixed(2)}%</b></div>
+                    <div><span>止盈锁定利润</span><b>¥${money((stopPrice - costDouble) * shares)}</b></div>
+                </div>
+                <div class="result-tip ${aboveStop ? 'ok' : 'warn'}">
+                    ${aboveStop
+                        ? '当前价高于止盈线，建议继续持有；当价格从峰值 ' + fmtNum(peakClose) + ' 回撤 ' + retracePct + '% ，跌到 ' + fmtNum(stopPrice) + ' 时，应止盈锁定利润。'
+                        : '当前价已跌破止盈线，已从峰值回撤 ' + dropFromPeakPct.toFixed(2) + '%，建议立即止盈保住部分利润。'}
+                </div>`;
+            return;
+        }
+
+        // ===== 以下为原有止损逻辑 =====
+        const capital = readNumber('riskCapital');
+        const riskPct = readNumber('riskRisk');
         if (capital === null || riskPct === null || capital <= 0 || riskPct <= 0) {
             box.innerHTML = '<div class="result-tip warn">请输入有效的总资金与单笔风险比例。</div>';
             return;
@@ -1004,7 +1067,7 @@
             }
         }
 
-        const stop = resolveStopPrice(mode, price, stock.kline || [], riskBudget, userShares || 0);
+        const stop = resolveStopPrice(mode, price, stock.kline || [], riskBudget, userShares || 0, 0);
         if (!stop) {
             box.innerHTML = mode === 'riskBudget'
                 ? '<div class="result-tip warn">请输入持仓股数，系统将按风险预算反推止损价。</div>'
@@ -1091,7 +1154,7 @@
             ${tipHtml}`;
     }
 
-    function resolveStopPrice(mode, price, kline, riskBudget, shares) {
+    function resolveStopPrice(mode, price, kline, riskBudget, shares, retracePct) {
         if (mode === 'pct5') {
             return {price: price * 0.95, label: '幅度止损 5%'};
         }
@@ -1110,7 +1173,17 @@
         if (mode === 'riskBudget') {
             if (!riskBudget || !shares || shares <= 0) return null;
             const riskPerShare = riskBudget / shares;
-            return {price: price - riskPerShare, label: '总仓位风险（按风险预算反推）'};
+            return {price: price - riskPerShare, label: '总仓风险控制（按风险预算反推）'};
+        }
+        if (mode === 'peakControl') {
+            if (!kline || kline.length < 5) return null;
+            const peakHigh = Math.max(...kline.map(k => k.high));
+            const peakLow = Math.min(...kline.map(k => k.low));
+            const maxProfit = peakHigh - peakLow;
+            if (!retracePct || retracePct <= 0) return null;
+            // 止盈价 = 历史最高价 × (1 - 回撤%)
+            const stopPrice = peakHigh * (1 - retracePct / 100);
+            return {price: stopPrice, label: '峰值回撤（回撤' + retracePct + '%）', peakHigh, peakLow, maxProfit};
         }
         return null;
     }
