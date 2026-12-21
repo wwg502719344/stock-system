@@ -1,4 +1,4 @@
-(() => {
+﻿(() => {
     'use strict';
 
     const UP = '#ef4b5b';
@@ -45,6 +45,8 @@
         totalCapital: 0,
         totalMarketValue: 0,
         capitalOverridden: { riskCapital: false, calcCapital: false },
+        // 止损快照
+        stopSnapshots: [],
     };
 
     const $ = (id) => document.getElementById(id);
@@ -818,13 +820,17 @@
         const mode = $('riskStopMode').value;
         const isBudget = mode === 'riskBudget';
         const isPeak = mode === 'peakControl';
+        const isRR = mode === 'riskReward';
         $('riskHoldingLabel').hidden = !isBudget;
         $('peakRetraceLabel').hidden = !isPeak;
-        $('riskCapital').closest('label').hidden = isPeak;
-        $('riskRisk').closest('label').hidden = isPeak;
+        $('rrCostLabel').hidden = !isRR;
+        $('rrMaxLossLabel').hidden = !isRR;
+        $('rrRatioLabel').hidden = !isRR;
+        $('riskCapital').closest('label').hidden = isPeak || isRR;
+        $('riskRisk').closest('label').hidden = isPeak || isRR;
         const form = $('riskForm');
-        form.classList.toggle('calc-form-4', isBudget);
-        form.classList.toggle('calc-form-3', !isBudget);
+        form.classList.toggle('calc-form-4', isBudget || isRR);
+        form.classList.toggle('calc-form-3', !isBudget && !isRR);
     }
 
     function bindRiskTools() {
@@ -833,6 +839,7 @@
             'drawdownPeak', 'drawdownNow',
             'holdCost', 'holdNow', 'holdShares',
             'riskRisk', 'riskHolding', 'peakRetrace',
+            'rrCost', 'rrMaxLoss', 'rrRatio',
         ].forEach((id) => $(id).addEventListener('input', calculateAll));
 
         // 总资金输入框：一旦用户手动输入，就不再跟随总市值自动同步
@@ -939,7 +946,10 @@
         ]).then(([quote, kline]) => {
             state.riskStock = {symbol, quote, kline};
             renderRiskSelected(quote);
+            // 盈亏比控制的买入成本价默认跟随当期股价
+            $('rrCost').value = quote.price ? Number(quote.price).toFixed(2) : 10.00;
             calcStockStop();
+            renderAllStops();
 
             // 联动持仓止损检查：如果有该股票持仓，自动填成本/现价/股数
             const holding = (state.holdings || []).find((h) => h.symbol === symbol);
@@ -947,10 +957,14 @@
                 $('holdCost').value = holding.cost || 10;
                 $('holdNow').value = quote.price || 0;
                 $('holdShares').value = holding.shares || 100;
+                // 总仓风险控制的持仓股数默认填当前持股数
+                if (holding.shares) $('riskHolding').value = holding.shares;
                 // 加载收益曲线
                 loadProfitCurve(holding.id);
                 // 加载加仓记录
                 loadAdjustments(holding.id);
+                // 加载已入库的止损快照
+                loadStopSnapshots(holding.id);
             } else {
                 $('holdNow').value = quote.price || 0;
                 clearProfitChart();
@@ -1046,6 +1060,106 @@
                         ? '当前价高于止盈线，建议继续持有；当价格从峰值 ' + fmtNum(peakClose) + ' 回撤 ' + retracePct + '% ，跌到 ' + fmtNum(stopPrice) + ' 时，应止盈锁定利润。'
                         : '当前价已跌破止盈线，已从峰值回撤 ' + dropFromPeakPct.toFixed(2) + '%，建议立即止盈保住部分利润。'}
                 </div>`;
+            return;
+        }
+
+        // ===== riskReward 模式：盈亏比控制 =====
+        if (mode === 'riskReward') {
+            const cost = readNumber('rrCost');
+            const maxLoss = readNumber('rrMaxLoss');
+            const rrRatio = readNumber('rrRatio');
+            if (cost === null || cost <= 0) {
+                box.innerHTML = '<div class="result-tip warn">请输入有效的买入成本价。</div>';
+                return;
+            }
+            if (maxLoss === null || maxLoss <= 0 || maxLoss >= 100) {
+                box.innerHTML = '<div class="result-tip warn">请输入有效的最大亏损比例（0-100%）。</div>';
+                return;
+            }
+            if (rrRatio === null || rrRatio <= 0) {
+                box.innerHTML = '<div class="result-tip warn">请输入有效的盈亏比例。</div>';
+                return;
+            }
+
+            // 止损价 = 成本价 × (1 - 最大亏损比例%)
+            const stopPrice = cost * (1 - maxLoss / 100);
+            // 每单位风险 = 成本价 - 止损价
+            const riskPerShare = cost - stopPrice;
+            // 止盈价 = 成本价 + 风险 × 盈亏比
+            const targetPrice = cost + riskPerShare * rrRatio;
+
+            const stopPct = (stopPrice - cost) / cost * 100;
+            const targetPct = (targetPrice - cost) / cost * 100;
+            const currentStopDist = (price - stopPrice) / price * 100;
+            const currentTargetDist = (targetPrice - price) / price * 100;
+            const actualRR = riskPerShare > 0 ? (targetPrice - cost) / riskPerShare : 0;
+
+            // 建议买入股数（按风险预算反推）
+            const capital2 = readNumber('riskCapital') || 100000;
+            const riskPct2 = readNumber('riskRisk') || 1;
+            const riskBudget2 = capital2 * riskPct2 / 100;
+            let shares2 = 100;
+            if (riskPerShare > 0 && riskBudget2 > 0) {
+                const riskShares = Math.floor(riskBudget2 / riskPerShare / 100) * 100;
+                const capShares = Math.floor((capital2 * 0.2) / price / 100) * 100;
+                shares2 = Math.max(100, Math.min(riskShares, capShares));
+            } else {
+                shares2 = Math.floor(price > 0 ? (capital2 * 0.2) / price / 100 : 1) * 100 || 100;
+            }
+            const positionAmount = shares2 * price;
+            const positionPct = (positionAmount / capital2) * 100;
+            const maxLossAmount = shares2 * riskPerShare;
+            const maxProfitAmount = shares2 * (targetPrice - cost);
+            const currentProfitLoss = (price - cost) * shares2;
+
+            // 现价相对于成本价的位置
+            const aboveCost = price >= cost;
+            const aboveTarget = price >= targetPrice;
+            const belowStop = price <= stopPrice;
+
+            let tipText;
+            if (belowStop) {
+                tipText = '当前价已跌破止损线 ' + fmtNum(stopPrice) + '，实际亏损 ' + fmtNum(price - cost) + ' 元/股，应无条件止损离场。';
+            } else if (aboveTarget) {
+                tipText = '当前价已达到止盈目标 ' + fmtNum(targetPrice) + '，实际盈利 ' + fmtNum(price - cost) + ' 元/股，建议分批止盈锁定利润。';
+            } else if (aboveCost) {
+                tipText = '当前价已高于成本，浮盈 ' + fmtNum(price - cost) + ' 元/股；止损 ' + fmtNum(stopPrice) + '（-' + Math.abs(stopPct).toFixed(2) + '%），止盈 ' + fmtNum(targetPrice) + '（+' + targetPct.toFixed(2) + '%），盈亏比 ' + actualRR.toFixed(1) + ':1，建议继续持有到目标价或止损。';
+            } else {
+                tipText = '当前价低于成本，浮亏 ' + fmtNum(cost - price) + ' 元/股；止损 ' + fmtNum(stopPrice) + '（-' + Math.abs(stopPct).toFixed(2) + '%），止盈 ' + fmtNum(targetPrice) + '（+' + targetPct.toFixed(2) + '%），盈亏比 ' + actualRR.toFixed(1) + ':1，注意严格执行止损纪律。';
+            }
+
+            const tipClass = belowStop ? 'warn' : 'ok';
+
+            box.innerHTML = `
+                <div class="result-hero result-hero-rr">
+                    <span>止盈止损（盈亏比 ${actualRR.toFixed(1)}:1）</span>
+                    <div class="rr-hero-row">
+                        <div class="rr-hero-item">
+                            <strong>${fmtNum(stopPrice)}</strong>
+                            <em>止损 ${stopPct.toFixed(2)}%</em>
+                        </div>
+                        <div class="rr-hero-sep">↔</div>
+                        <div class="rr-hero-item">
+                            <strong>${fmtNum(targetPrice)}</strong>
+                            <em>止盈 +${targetPct.toFixed(2)}%</em>
+                        </div>
+                    </div>
+                </div>
+                <div class="result-grid">
+                    <div><span>控制方式</span><b>盈亏比 ${rrRatio}:1</b></div>
+                    <div><span>买入成本价</span><b>${fmtNum(cost)}</b></div>
+                    <div><span>最大亏损</span><b style="color:#ff4d4f">${Math.abs(stopPct).toFixed(2)}%（${fmtNum(riskPerShare)} 元/股）</b></div>
+                    <div><span>目标盈利</span><b style="color:#00d68f">${targetPct.toFixed(2)}%（${fmtNum(targetPrice - cost)} 元/股）</b></div>
+                    <div><span>当前价</span><b>${fmtNum(price)}</b></div>
+                    <div><span>盈亏状态</span><b class="${aboveCost ? 'up' : 'down'}">${aboveCost ? '+' : ''}${currentProfitLoss >= 0 ? fmtNum(currentProfitLoss) : fmtNum(currentProfitLoss)}（${aboveCost ? '盈利' : '亏损'}）</b></div>
+                    <div><span>建议买入</span><b>${shares2.toLocaleString()} 股（${shares2 / 100} 手）</b></div>
+                    <div><span>买入金额</span><b>${money(positionAmount)}</b></div>
+                    <div><span>仓位占比</span><b>${positionPct.toFixed(2)}%</b></div>
+                    <div><span>最大亏损金额</span><b style="color:#ff4d4f">${money(maxLossAmount)}</b></div>
+                    <div><span>目标盈利金额</span><b style="color:#00d68f">${money(maxProfitAmount)}</b></div>
+                    <div><span>距止损 / 距止盈</span><b>-${currentStopDist.toFixed(2)}% / +${currentTargetDist.toFixed(2)}%</b></div>
+                </div>
+                <div class="result-tip ${tipClass}">${tipText}</div>`;
             return;
         }
 
@@ -1154,6 +1268,248 @@
             ${tipHtml}`;
     }
 
+    // ===== 渲染每日止损快照表：只显示 实时/建仓/加仓 日期 =====
+    function renderAllStops() {
+        const wrap = $('allStopsWrap');
+        const tbody = $('allStopsBody');
+        const stock = state.riskStock;
+        if (!stock || !stock.kline || stock.kline.length < 20) {
+            wrap.hidden = true;
+            return;
+        }
+        const kline = stock.kline;
+        const capital = readNumber('riskCapital') || 100000;
+        const riskPct = readNumber('riskRisk') || 1;
+        const riskBudget = capital * riskPct / 100;
+        const holding = (state.holdings || []).find((h) => h.symbol === stock.symbol);
+        const retracePct = readNumber('peakRetrace') || 5;
+        const rrMaxLoss = readNumber('rrMaxLoss') || 5;
+        const rrRatio = readNumber('rrRatio') || 3;
+
+        // ===== 总仓风险控制：与 resolveStopPrice('riskBudget') 完全同口径 =====
+        const rawShares = readNumber('riskHolding');
+        const userShares = (rawShares !== null && rawShares > 0) ? rawShares : (holding ? Number(holding.shares || 0) : 1000);
+        let calcShares = Math.floor(userShares / 100) * 100;
+        if (calcShares < 100) calcShares = 100;
+        const riskPerShare = riskBudget / calcShares;
+
+        // ===== 峰值回撤列：与 peakControl 模式同口径 =====
+        let peakPctByDate = null; // 日期 -> 截至该日的历史最高收益率
+        let holdingCost = 0;
+        const profitData = state.profitData;
+        if (holding && profitData && profitData.pnlPcts && profitData.pnlPcts.length >= 2) {
+            holdingCost = Number(holding.cost || 0);
+            peakPctByDate = new Map();
+            let runningPeakPct = 0;
+            for (let i = 0; i < profitData.dates.length; i++) {
+                const date = profitData.dates[i];
+                const pct = profitData.pnlPcts[i];
+                if (pct > runningPeakPct) runningPeakPct = pct;
+                peakPctByDate.set(date, runningPeakPct);
+            }
+        }
+
+        // ===== 日期 -> K线索引 映射 =====
+        const klineDateIdx = new Map();
+        for (let i = 0; i < kline.length; i++) {
+            const d = kline[i].date || kline[i].d || '';
+            klineDateIdx.set(d, i);
+        }
+        // 找最近的 K 线索引（日期在 K 线区间内但不匹配时用）
+        function findNearestKIdx(dateStr) {
+            // 先精确匹配
+            if (klineDateIdx.has(dateStr)) return klineDateIdx.get(dateStr);
+            // 取 <= dateStr 的最后一天
+            let lastIdx = 0;
+            for (const [d, idx] of klineDateIdx) {
+                if (d <= dateStr) lastIdx = idx;
+                else break;
+            }
+            return lastIdx;
+        }
+
+        // ===== 收集要显示的日期 =====
+        const rows = [];
+
+        // 1. 今日（实时行情，排最前）
+        const quotePrice = stock.quote ? stock.quote.price : 0;
+        const today = new Date().toISOString().substring(0, 10);
+        if (quotePrice > 0) {
+            const lastKlineDate = kline[kline.length - 1].date || kline[kline.length - 1].d || '';
+            const kIdx = lastKlineDate === today ? (kline.length - 1) : findNearestKIdx(today);
+            rows.push({
+                sortKey: '9999-12-31', label: today + ' 实时', tag: '实时',
+                ...buildStopRow(kline, kIdx, quotePrice, peakPctByDate, holdingCost,
+                    riskPerShare, calcShares, retracePct, today, rrMaxLoss, rrRatio)
+            });
+        }
+
+        // 2. 建仓 + 加仓（skip reduce）
+        const adjustLog = state.adjustLog;
+        if (adjustLog && adjustLog.length > 0) {
+            adjustLog.forEach((row) => {
+                const t = row.tradeType;
+                if (t !== 'open' && t !== 'add') return;
+                const tradeDate = (row.tradeAt || '').substring(0, 10);
+                if (!tradeDate) return;
+                const kIdx = findNearestKIdx(tradeDate);
+                const klineDay = kline[kIdx];
+                const close = klineDay ? klineDay.close : Number(row.price);
+                const tag = t === 'open' ? '建仓' : '加仓';
+                rows.push({
+                    sortKey: tradeDate, label: tradeDate + ' ' + tag, tag,
+                    ...buildStopRow(kline, kIdx, close, peakPctByDate, holdingCost,
+                        riskPerShare, calcShares, retracePct, tradeDate, rrMaxLoss, rrRatio)
+                });
+            });
+        }
+
+        // 按日期从近到远排序（字符串降序）
+        rows.sort((a, b) => b.sortKey.localeCompare(a.sortKey));
+
+        // ===== 合并 DB 中已保存的快照：DB 里的值是当时算的，优先使用 =====
+        const savedMap = new Map(); // snapshotDate -> row
+        for (const s of state.stopSnapshots || []) {
+            savedMap.set(s.snapshotDate, s);
+        }
+        // 自动入库队列：建仓/加仓日期如果 DB 里还没有，就把当前算出的值存进去
+        const pendingSave = [];
+        for (const r of rows) {
+            const saved = savedMap.get(r.date);
+            if (saved) {
+                // 用 DB 中保存的当时数值覆盖实时计算值（peakRetrace 每次实时算，因为依赖收益曲线历史峰值，需要精确到每一天）
+                r.riskBudget  = saved.riskBudget  != null ? Number(saved.riskBudget)  : r.riskBudget;
+                r.pct5        = saved.pct5        != null ? Number(saved.pct5)        : r.pct5;
+                r.pct8        = saved.pct8        != null ? Number(saved.pct8)        : r.pct8;
+                r.ma5         = saved.ma5         != null ? Number(saved.ma5)         : r.ma5;
+                r.ma10        = saved.ma10        != null ? Number(saved.ma10)        : r.ma10;
+                r.ma20        = saved.ma20        != null ? Number(saved.ma20)        : r.ma20;
+                r.low20       = saved.low20       != null ? Number(saved.low20)       : r.low20;
+                r.close       = saved.closePrice  != null ? Number(saved.closePrice)  : r.close;
+                r.fromDb      = true;
+            } else if (r.tag !== '实时') {
+                // 建仓/加仓日期，DB 里还没存 → 加入待入库队列
+                pendingSave.push(r);
+            }
+        }
+        // 异步自动入库，不阻塞当前渲染
+        // 取 holdingId 供保存按钮使用
+        const holdingForOp = (state.holdings || []).find((h) => h.symbol === stock.symbol);
+        const holdingId = holdingForOp ? holdingForOp.id : null;
+        if (pendingSave.length > 0 && holdingId) {
+            autoPersistStopSnapshots(holdingId, pendingSave, capital, riskPct, riskBudget, retracePct, calcShares);
+        }
+
+        let html = '';
+        for (const r of rows) {
+            const trigger = (stop) => stop !== null && stop !== undefined && r.close <= stop;
+            const cls = (stop) => trigger(stop) ? 'cell-triggered' : '';
+            const fmt = (v) => (v === null || v === undefined) ? '<span class="muted">—</span>' : fmtNum(v);
+            // 标签样式
+            const tagClass = r.tag === '实时' ? 'tag-realtime' : (r.tag === '建仓' ? 'tag-open' : 'tag-add');
+            const dateHtml = `<span class="date-text">${r.date}</span><span class="type-tag ${tagClass}">${r.tag}</span>`;
+
+            // 操作列：未入库显示方块"保存"按钮；已入库留空
+            let opHtml = '';
+            if (!r.fromDb) {
+                const rowPayload = encodeURIComponent(JSON.stringify({date: r.date, tag: r.tag}));
+                opHtml = `<button type="button" class="op-save" data-payload="${rowPayload}" data-hid="${holdingId || ''}" title="保存这一天的止损价快照">保存</button>`;
+            }
+
+            const rrCell = r.rrPair
+                ? `<span style="color:#00d68f">${fmt(r.rrPair.stop)}</span> | <span style="color:#ff4d4f">${fmt(r.rrPair.target)}</span>`
+                : '<span class="muted">—</span>';
+
+            html += `<tr>
+                <td class="date-cell">${dateHtml}</td>
+                <td class="close-cell"><b>${fmtNum(r.close)}</b></td>
+                <td class="${cls(r.peakRetrace)}">${fmt(r.peakRetrace)}</td>
+                <td class="${cls(r.riskBudget)}">${fmt(r.riskBudget)}</td>
+                <td class="${cls(r.pct5)}">${fmt(r.pct5)}</td>
+                <td class="${cls(r.pct8)}">${fmt(r.pct8)}</td>
+                <td class="${cls(r.ma5)}">${fmt(r.ma5)}</td>
+                <td class="${cls(r.ma10)}">${fmt(r.ma10)}</td>
+                <td class="${cls(r.ma20)}">${fmt(r.ma20)}</td>
+                <td class="${cls(r.low20)}">${fmt(r.low20)}</td>
+                <td class="${cls(r.rrPair ? r.rrPair.stop : null)}">${rrCell}</td>
+                <td class="op-cell">${opHtml}</td>
+            </tr>`;
+        }
+        tbody.innerHTML = html;
+        wrap.hidden = false;
+
+        // 绑定保存按钮事件（每行一个，事件委托到 tbody）
+        tbody.querySelectorAll('button.op-save').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+                const hid = Number(btn.dataset.hid);
+                const row = rows.find((x) => x.date === JSON.parse(decodeURIComponent(btn.dataset.payload)).date);
+                if (!hid || !row) return;
+                btn.disabled = true;
+                btn.textContent = '保存中…';
+                try {
+                    await autoPersistStopSnapshots(hid, [row], capital, riskPct, riskBudget, retracePct, calcShares);
+                    btn.textContent = '✓';
+                    btn.classList.remove('op-save');
+                    btn.classList.add('op-saved-inline');
+                    btn.disabled = true;
+                } catch (e) {
+                    btn.textContent = '保存';
+                    btn.disabled = false;
+                    toast('保存失败');
+                }
+            });
+        });
+    }
+
+    // 辅助函数：构造某一天的止损快照行
+    function buildStopRow(kline, kIdx, close, peakPctByDate, holdingCost, riskPerShare, calcShares, retracePct, dateLabel, rrMaxLoss, rrRatio) {
+        const sliceEnd = kIdx + 1;
+        const slice = kline.slice(0, sliceEnd);
+        const ma5 = slice.length >= 5 ? movingAverageOf(slice, 5) : null;
+        const ma10 = slice.length >= 10 ? movingAverageOf(slice, 10) : null;
+        const ma20 = slice.length >= 20 ? movingAverageOf(slice, 20) : null;
+        const low20 = slice.length >= 20 ? lowestOf(slice, 20) : null;
+
+        let peakRetracePrice = null;
+        if (peakPctByDate !== null && holdingCost > 0) {
+            // 精确匹配 dateLabel，找不到取最近的一天
+            let peakPctAtDay = 0;
+            if (peakPctByDate.has(dateLabel)) {
+                peakPctAtDay = peakPctByDate.get(dateLabel) || 0;
+            } else {
+                // 取 <= dateLabel 的最后一天
+                for (const [d, v] of peakPctByDate) {
+                    if (d <= dateLabel) peakPctAtDay = v;
+                    else break;
+                }
+            }
+            const peakClose = holdingCost * (1 + peakPctAtDay / 100);
+            peakRetracePrice = peakClose * (1 - retracePct / 100);
+        }
+
+        const riskBudgetPrice = close - riskPerShare;
+        const pct5 = close * 0.95;
+        const pct8 = close * 0.92;
+
+        // 盈亏比列：按每行收盘价作为买入成本计算
+        let rrPair = null;
+        if (rrMaxLoss > 0 && rrRatio > 0) {
+            const rrStop = close * (1 - rrMaxLoss / 100);
+            const rrTarget = close + (close - rrStop) * rrRatio;
+            rrPair = { stop: rrStop, target: rrTarget };
+        }
+
+        return {
+            date: dateLabel,
+            close,
+            peakRetrace: peakRetracePrice,
+            riskBudget: riskBudgetPrice,
+            pct5, pct8,
+            ma5, ma10, ma20, low20,
+            rrPair,
+        };
+    }
+
     function resolveStopPrice(mode, price, kline, riskBudget, shares, retracePct) {
         if (mode === 'pct5') {
             return {price: price * 0.95, label: '幅度止损 5%'};
@@ -1208,6 +1564,7 @@
         calcDrawdown();
         calcHolding();
         calcStockStop();
+        renderAllStops();
     }
 
     function calcPosition() {
@@ -2263,6 +2620,9 @@
             $('profitCardDesc').textContent = '建仓价 ' + fmtNum(data.cost) + ' × ' + data.shares.toLocaleString() + ' 股 · 建仓日期 ' + (data.createdAt || '').substring(0, 10);
             drawProfitChart(data);
             renderProfitSummary(data);
+            // 收益曲线加载完后重新计算止损结果（peakControl 模式依赖收益曲线）并刷新快照
+            calcStockStop();
+            renderAllStops();
         } catch (error) {
             clearProfitChart();
             toast('收益曲线加载失败：' + error.message);
@@ -2533,10 +2893,120 @@
             const name = holding && holding.quote ? holding.quote.name : (holding ? holding.symbol.toUpperCase() : '');
             $('adjustCardTitle').textContent = (name ? name + ' · ' : '') + '加仓记录 · 止损建议';
             renderAdjustTable(data);
+            // 加仓记录加载完后重新渲染止损快照（需要建仓/加仓日期）
+            renderAllStops();
         } catch (error) {
             clearAdjustTable();
             toast('交易流水加载失败：' + error.message);
         }
+    }
+
+    // ===== 止损快照持久化 =====
+    async function loadStopSnapshots(holdingId) {
+        try {
+            const data = await api('/api/holdings/' + holdingId + '/stop-snapshots');
+            state.stopSnapshots = data || [];
+            renderAllStops();
+        } catch (e) {
+            state.stopSnapshots = [];
+        }
+    }
+
+    // 把 renderAllStops 当前算出的 rows 中 "实时" 那一格保存到 DB
+    async function saveTodaySnapshot() {
+        const holding = (state.holdings || []).find((h) => h.symbol === (state.riskStock || {}).symbol);
+        if (!holding) { toast('请先选中持仓股票'); return; }
+        const saved = await autoPersistStopSnapshots(holding.id, [{tag: '实时', date: new Date().toISOString().substring(0,10), ...computeTodayRow()}], 0, 0, 0, 0, 0);
+        if (saved.length > 0) toast('今日快照已保存');
+    }
+
+    // 异步自动入库：把 pending rows（建仓/加仓）POST 到 DB，成功后刷新 state.stopSnapshots
+    async function autoPersistStopSnapshots(holdingId, rows, capital, riskPct, riskBudget, retracePct, calcShares) {
+        try {
+            const savedRows = [];
+            for (const r of rows) {
+                const payload = buildSnapshotPayload(r, capital, riskPct, retracePct);
+                // riskShares 统一用 calcShares（和 renderAllStops 口径一致）
+                payload.riskShares = calcShares || null;
+                const res = await api('/api/holdings/' + holdingId + '/stop-snapshots', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(payload),
+                });
+                savedRows.push({snapshotDate: res.snapshotDate, ...payload});
+            }
+            // 合并到 state.stopSnapshots 并重新渲染
+            const existing = state.stopSnapshots || [];
+            const newMap = new Map();
+            for (const s of existing) newMap.set(s.snapshotDate, s);
+            for (const s of savedRows) newMap.set(s.snapshotDate, s); // 覆盖
+            state.stopSnapshots = [...newMap.values()].sort((a, b) => b.snapshotDate.localeCompare(a.snapshotDate));
+            renderAllStops();
+        } catch (e) {
+            console.warn('autoPersistStopSnapshots failed:', e);
+        }
+    }
+
+    // 从 renderAllStops 算出的一行，转成 StopSnapshot payload
+    function buildSnapshotPayload(r, capital, riskPct, retracePct) {
+        return {
+            snapshotDate: r.date,
+            closePrice: r.close != null ? +Number(r.close).toFixed(3) : null,
+            capital: capital || null,
+            riskPct: riskPct || null,
+            retracePct: retracePct != null ? retracePct : null,
+            peakRetrace: r.peakRetrace != null ? +Number(r.peakRetrace).toFixed(3) : null,
+            riskBudget:  r.riskBudget  != null ? +Number(r.riskBudget).toFixed(3)  : null,
+            pct5:        r.pct5        != null ? +Number(r.pct5).toFixed(3)        : null,
+            pct8:        r.pct8        != null ? +Number(r.pct8).toFixed(3)        : null,
+            ma5:         r.ma5         != null ? +Number(r.ma5).toFixed(3)         : null,
+            ma10:        r.ma10        != null ? +Number(r.ma10).toFixed(3)        : null,
+            ma20:        r.ma20        != null ? +Number(r.ma20).toFixed(3)        : null,
+            low20:       r.low20       != null ? +Number(r.low20).toFixed(3)       : null,
+        };
+    }
+
+    function computeTodayRow() {
+        const stock = state.riskStock;
+        if (!stock || !stock.kline) return {};
+        const holding = (state.holdings || []).find((h) => h.symbol === stock.symbol);
+        const kline = stock.kline;
+        const kIdx = kline.length - 1;
+        const sliceEnd = kIdx + 1;
+        const slice = kline.slice(0, sliceEnd);
+        const ma5 = slice.length >= 5 ? movingAverageOf(slice, 5) : null;
+        const ma10 = slice.length >= 10 ? movingAverageOf(slice, 10) : null;
+        const ma20 = slice.length >= 20 ? movingAverageOf(slice, 20) : null;
+        const low20 = slice.length >= 20 ? lowestOf(slice, 20) : null;
+
+        let peakRetracePrice = null;
+        if (holding && holding.cost) {
+            const cost = Number(holding.cost);
+            const pd = state.profitData;
+            let peakPct = 0;
+            if (pd && pd.pnlPcts && pd.pnlPcts.length > 1) {
+                for (const p of pd.pnlPcts) if (p > peakPct) peakPct = p;
+            } else {
+                peakPct = (stock.quote.price - cost) / cost * 100;
+            }
+            const peakClose = cost * (1 + peakPct / 100);
+            const retracePct = readNumber('peakRetrace') || 5;
+            peakRetracePrice = peakClose * (1 - retracePct / 100);
+        }
+
+        const close = stock.quote.price;
+        const riskBudget = (readNumber('riskCapital') || 100000) * (readNumber('riskRisk') || 1) / 100;
+        const rawShares = readNumber('riskHolding');
+        const userShares = (rawShares !== null && rawShares > 0) ? rawShares : (holding ? Number(holding.shares || 0) : 1000);
+        let calcShares = Math.floor(userShares / 100) * 100;
+        if (calcShares < 100) calcShares = 100;
+        const riskPerShare = riskBudget / calcShares;
+
+        return {
+            close, peakRetrace: peakRetracePrice, riskBudget: close - riskPerShare,
+            pct5: close * 0.95, pct8: close * 0.92,
+            ma5, ma10, ma20, low20,
+        };
     }
 
     function clearAdjustTable() {

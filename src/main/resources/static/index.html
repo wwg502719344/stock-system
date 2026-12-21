@@ -181,6 +181,7 @@
                     <label>止损方式
                         <select id="riskStopMode">
                             <option value="peakControl">峰值回撤</option>
+                            <option value="riskReward">盈亏比控制</option>
                             <option value="riskBudget">总仓风险控制</option>
                             <option value="pct5" selected>幅度止损 5%</option>
                             <option value="pct8">幅度止损 8%</option>
@@ -201,6 +202,15 @@
                     </label>
                     <label id="peakRetraceLabel" hidden>回撤百分比（%）
                         <input id="peakRetrace" type="number" min="1" max="100" step="1" value="5" placeholder="从最高价回撤">
+                    </label>
+                    <label id="rrCostLabel" hidden>买入成本价（元）
+                        <input id="rrCost" type="number" min="0.01" step="0.01" value="10.00" placeholder="买入时的成本价">
+                    </label>
+                    <label id="rrMaxLossLabel" hidden>最大亏损比例（%）
+                        <input id="rrMaxLoss" type="number" min="0.1" max="50" step="0.1" value="5" placeholder="可承受的最大亏损比例">
+                    </label>
+                    <label id="rrRatioLabel" hidden>盈亏比例（R:R）
+                        <input id="rrRatio" type="number" min="0.5" max="20" step="0.1" value="3" placeholder="止盈目标 : 止损风险，如 3 表示盈亏比 3:1">
                     </label>
                 </div>
                 <div class="calc-result" id="stockStopResult">
@@ -268,6 +278,36 @@
             <div class="calc-result" id="holdResult"></div>
         </section>
     </div>
+
+    <section class="calc-card" id="stopsCard">
+        <div class="calc-head">
+            <h3>每日止损快照</h3>
+            <p>今日（实时）+ 建仓日 + 加仓日的各止损方式价格。入库后历史数据保持不变。</p>
+        </div>
+        <div id="allStopsWrap" hidden>
+            <div class="adjust-table-wrap">
+                <table class="adjust-table all-stops-table" id="allStopsTable">
+                    <thead>
+                        <tr>
+                            <th style="width:10%;">日期</th>
+                            <th style="width:8%;">收盘</th>
+                            <th style="width:10%;">峰值回撤</th>
+                            <th style="width:10%;">总仓风险</th>
+                            <th style="width:8%;">幅度5%</th>
+                            <th style="width:8%;">幅度8%</th>
+                            <th style="width:7%;">MA5</th>
+                            <th style="width:7%;">MA10</th>
+                            <th style="width:7%;">MA20</th>
+                            <th style="width:9%;">20日最低</th>
+                            <th style="width:10%;">盈亏比</th>
+                            <th style="width:6%;">操作</th>
+                        </tr>
+                    </thead>
+                    <tbody id="allStopsBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </section>
 
     <section class="calc-card adjust-card" id="adjustCard">
         <div class="calc-head calc-head-row">
@@ -420,6 +460,6 @@
 </div>
 
 <script src="/vendor/echarts.min.js"></script>
-<script src="/app.js?v=20261221f"></script>
+<script src="/app.js?v=20261222d"></script>
 </body>
 </html>

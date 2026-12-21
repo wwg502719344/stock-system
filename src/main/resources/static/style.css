@@ -1068,6 +1068,25 @@ button {
     font-size: 12px;
 }
 
+/* ===== 盈亏比控制 · 横向双价格（简洁风） ===== */
+.result-hero-rr .rr-hero-row {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+}
+
+.result-hero-rr .rr-hero-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.result-hero-rr .rr-hero-sep {
+    color: var(--muted);
+    font-size: 18px;
+    flex-shrink: 0;
+}
+
 .result-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2089,6 +2108,128 @@ button {
 
 .adjust-risk-setting span {
     color: var(--muted);
+}
+
+.all-stops-wrap {
+    margin-bottom: 12px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border-soft);
+    background: rgba(74, 163, 255, 0.03);
+}
+
+.all-stops-title {
+    margin: 0 0 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.all-stops-table {
+    font-size: 12px;
+}
+
+.all-stops-table th {
+    font-size: 12px;
+    padding: 6px 8px;
+}
+
+.all-stops-table td {
+    padding: 6px 8px;
+}
+
+.all-stops-table .stop-price {
+    font-weight: 600;
+    color: var(--accent);
+}
+
+.all-stops-table td.date-cell {
+    font-weight: 500;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.all-stops-table .date-text {
+    font-family: var(--font-mono, Menlo, Consolas, monospace);
+}
+
+.all-stops-table .type-tag {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 8px;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.all-stops-table .type-tag.tag-realtime {
+    background: rgba(74, 163, 255, 0.15);
+    color: #4aa3ff;
+}
+
+.all-stops-table .type-tag.tag-open {
+    background: rgba(255, 163, 74, 0.15);
+    color: #ffa34a;
+}
+
+.all-stops-table .type-tag.tag-add {
+    background: rgba(123, 216, 136, 0.15);
+    color: #7bd888;
+}
+
+.all-stops-table td.close-cell {
+    color: var(--accent);
+}
+
+.all-stops-table td.cell-triggered {
+    color: #ff5273;
+    font-weight: 600;
+    background: rgba(255, 82, 115, 0.06);
+}
+
+.all-stops-table td.op-cell {
+    text-align: center;
+}
+
+.all-stops-table .op-save {
+    display: inline-block;
+    padding: 4px 0;
+    width: 44px;
+    font-size: 11px;
+    font-weight: 500;
+    color: #fff;
+    background: var(--primary, #4aa3ff);
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.15s;
+    line-height: 1;
+}
+
+.all-stops-table .op-save:hover {
+    background: #3a8de5;
+    transform: translateY(-1px);
+}
+
+.all-stops-table .op-save:active {
+    transform: translateY(0);
+    background: #2f7fd4;
+}
+
+.all-stops-table .op-save:disabled {
+    opacity: 0.6;
+    cursor: default;
+    transform: none;
+}
+
+.all-stops-note {
+    margin: 6px 0 0;
+    font-size: 11px;
+    color: var(--muted);
+    line-height: 1.5;
 }
 
 .adjust-table-wrap {

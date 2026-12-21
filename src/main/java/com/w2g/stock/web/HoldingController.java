@@ -3,9 +3,11 @@ package com.w2g.stock.web;
 import com.w2g.stock.domain.AdjustmentLog;
 import com.w2g.stock.domain.DailyKline;
 import com.w2g.stock.domain.Holding;
+import com.w2g.stock.domain.StopSnapshot;
 import com.w2g.stock.repository.AdjustmentLogRepository;
 import com.w2g.stock.repository.DailyKlineRepository;
 import com.w2g.stock.repository.HoldingRepository;
+import com.w2g.stock.repository.StopSnapshotRepository;
 import com.w2g.stock.service.HoldingService;
 import com.w2g.stock.service.MarketDataService;
 import com.w2g.stock.web.dto.QuoteDto;
@@ -34,17 +36,20 @@ public class HoldingController {
     private final HoldingRepository holdingRepository;
     private final DailyKlineRepository dailyKlineRepository;
     private final AdjustmentLogRepository adjustmentLogRepository;
+    private final StopSnapshotRepository stopSnapshotRepository;
     private final MarketDataService marketDataService;
 
     public HoldingController(HoldingService holdingService,
                              HoldingRepository holdingRepository,
                              DailyKlineRepository dailyKlineRepository,
                              AdjustmentLogRepository adjustmentLogRepository,
+                             StopSnapshotRepository stopSnapshotRepository,
                              MarketDataService marketDataService) {
         this.holdingService = holdingService;
         this.holdingRepository = holdingRepository;
         this.dailyKlineRepository = dailyKlineRepository;
         this.adjustmentLogRepository = adjustmentLogRepository;
+        this.stopSnapshotRepository = stopSnapshotRepository;
         this.marketDataService = marketDataService;
     }
 
@@ -344,6 +349,75 @@ public class HoldingController {
         result.put("pctStopPct", log.getPctStopPct());
         result.put("pctStopShares", log.getPctStopShares());
         return result;
+    }
+
+    /**
+     * 取某持仓最近的止损快照（最多 10 条，按日期倒序）
+     */
+    @GetMapping("/{id}/stop-snapshots")
+    public List<Map<String, Object>> stopSnapshots(@PathVariable Long id) {
+        List<StopSnapshot> snaps = stopSnapshotRepository.findRecentByHoldingId(id, 10);
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (StopSnapshot s : snaps) {
+            Map<String, Object> row = new HashMap<>();
+            row.put("id", s.getId());
+            row.put("snapshotDate", s.getSnapshotDate().toString());
+            row.put("closePrice", s.getClosePrice());
+            row.put("capital", s.getCapital());
+            row.put("riskPct", s.getRiskPct());
+            row.put("riskShares", s.getRiskShares());
+            row.put("retracePct", s.getRetracePct());
+            row.put("peakRetrace", s.getPeakRetrace());
+            row.put("riskBudget", s.getRiskBudget());
+            row.put("pct5", s.getPct5());
+            row.put("pct8", s.getPct8());
+            row.put("ma5", s.getMa5());
+            row.put("ma10", s.getMa10());
+            row.put("ma20", s.getMa20());
+            row.put("low20", s.getLow20());
+            out.add(row);
+        }
+        return out;
+    }
+
+    /**
+     * 保存一条止损快照（upsert：同 holdingId + snapshotDate 覆盖旧的）
+     * body 字段与 StopSnapshot 同：
+     *   snapshotDate, closePrice, capital, riskPct, riskShares, retracePct,
+     *   peakRetrace, riskBudget, pct5, pct8, ma5, ma10, ma20, low20
+     */
+    @PostMapping("/{id}/stop-snapshots")
+    public Map<String, Object> saveStopSnapshot(@PathVariable Long id,
+                                                @RequestBody Map<String, Object> body) {
+        Holding holding = holdingRepository.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("Holding not found: " + id));
+
+        LocalDate date = LocalDate.parse(body.get("snapshotDate").toString());
+        StopSnapshot snap = stopSnapshotRepository
+                .findByHoldingIdAndSnapshotDate(id, date)
+                .orElseGet(() -> {
+                    StopSnapshot s = new StopSnapshot();
+                    s.setHoldingId(id);
+                    s.setSnapshotDate(date);
+                    return s;
+                });
+
+        snap.setClosePrice(body.get("closePrice") != null ? decimal(body.get("closePrice")) : null);
+        snap.setCapital(body.get("capital") != null ? decimal(body.get("capital")) : null);
+        snap.setRiskPct(body.get("riskPct") != null ? decimal(body.get("riskPct")) : null);
+        snap.setRiskShares(body.get("riskShares") != null ? Long.parseLong(body.get("riskShares").toString()) : null);
+        snap.setRetracePct(body.get("retracePct") != null ? decimal(body.get("retracePct")) : null);
+        snap.setPeakRetrace(body.get("peakRetrace") != null ? decimal(body.get("peakRetrace")) : null);
+        snap.setRiskBudget(body.get("riskBudget") != null ? decimal(body.get("riskBudget")) : null);
+        snap.setPct5(body.get("pct5") != null ? decimal(body.get("pct5")) : null);
+        snap.setPct8(body.get("pct8") != null ? decimal(body.get("pct8")) : null);
+        snap.setMa5(body.get("ma5") != null ? decimal(body.get("ma5")) : null);
+        snap.setMa10(body.get("ma10") != null ? decimal(body.get("ma10")) : null);
+        snap.setMa20(body.get("ma20") != null ? decimal(body.get("ma20")) : null);
+        snap.setLow20(body.get("low20") != null ? decimal(body.get("low20")) : null);
+
+        snap = stopSnapshotRepository.save(snap);
+        return Map.of("id", snap.getId(), "snapshotDate", snap.getSnapshotDate().toString(), "saved", true);
     }
 
     private BigDecimal decimal(Object value) {
